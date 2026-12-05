@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { ApiError } from '../../utils/ApiError.js';
 import { detectIdentifierType } from '../../utils/identifier.js';
+import { loginLockout } from '../../utils/loginLockout.js';
 import {
   signAccessToken,
   signRefreshToken,
@@ -92,16 +93,24 @@ export const loginWithPassword = async (
   },
   deps = defaultAuthDeps
 ) => {
+  const lockout = deps.loginLockout || loginLockout;
+  const lockoutKey = detectIdentifierType(identifier).value;
+  await lockout.assertNotLocked(lockoutKey);
+
   const user = await resolveUserByIdentifier(identifier, schoolCode, deps);
 
   if (!user || !user.is_active || !user.password_hash) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Invalid credentials');
   }
 
   const isPasswordValid = await bcrypt.compare(password, user.password_hash);
   if (!isPasswordValid) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Invalid credentials');
   }
+
+  await lockout.clearFailures(lockoutKey);
 
   const normalizedClientType = clientType === 'mobile' ? 'mobile' : 'web';
   const allRoles = await deps.findUserSchoolRoles(user.id);

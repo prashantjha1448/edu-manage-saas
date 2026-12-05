@@ -1,4 +1,5 @@
 import { ApiError } from '../utils/ApiError.js';
+import { sanitizeLogMessage } from '../utils/logger.js';
 
 export const notFound = (req, res, next) => {
   next(new ApiError(404, `Route not found: ${req.originalUrl}`));
@@ -9,8 +10,11 @@ export const errorHandler = (err, _req, res, _next) => {
   let message = err.message || 'Internal server error';
   const errors = err.errors || [];
 
-  // Map validation, ORM & common PostgreSQL errors to clean HTTP status codes
-  if (err.name === 'ZodError') {
+  // Map validation, malformed JSON, ORM & common PostgreSQL errors to clean HTTP status codes
+  if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+    statusCode = 400;
+    message = 'Malformed JSON payload';
+  } else if (err.name === 'ZodError') {
     statusCode = 400;
     message = 'Validation failed';
     const validationErrors = (err.issues || []).map((issue) => ({
@@ -22,9 +26,7 @@ export const errorHandler = (err, _req, res, _next) => {
       message,
       errors: validationErrors,
     });
-  }
-
-  if (err.name === 'CastError') {
+  } else if (err.name === 'CastError') {
     statusCode = 400;
     message = `Invalid ${err.path || 'resource'} identifier`;
   } else if (err.code === '23505' || err.code === '23P01') {
@@ -36,13 +38,16 @@ export const errorHandler = (err, _req, res, _next) => {
   } else if (err.code === '23503') {
     statusCode = 400;
     message = 'Invalid reference: related record not found';
-  } else if (err.code === '23502' || err.code === '22P02') {
+  } else if (err.code === '23502' || err.code === '22P02' || err.code === '23514') {
     statusCode = 400;
-    message = 'Invalid input data';
+    message =
+      err.code === '23514'
+        ? 'Invalid input value: constraint check failed'
+        : 'Invalid input data';
   }
 
   if (statusCode >= 500) {
-    console.error('[ERROR]', err);
+    console.error('[ERROR]', sanitizeLogMessage(err?.message || 'Unexpected error'));
     if (process.env.NODE_ENV === 'production') {
       message = 'Internal server error';
     }
@@ -52,6 +57,8 @@ export const errorHandler = (err, _req, res, _next) => {
     success: false,
     message,
     ...(errors.length > 0 && { errors }),
-    ...(process.env.NODE_ENV !== 'production' && { stack: err.stack }),
+    ...(process.env.NODE_ENV !== 'production' && {
+      stack: err.stack ? sanitizeLogMessage(err.stack) : undefined,
+    }),
   });
 };

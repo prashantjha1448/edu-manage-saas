@@ -2,32 +2,32 @@ import { pool } from '../../config/db.js';
 
 const USER_AUTH_COLUMNS = 'id, name, email, phone, password_hash, is_active';
 
-export const findUserByEmail = async (email) => {
-  const { rows } = await pool.query(
+export const findUserByEmail = async (email, db = pool) => {
+  const { rows } = await db.query(
     `SELECT ${USER_AUTH_COLUMNS} FROM users WHERE LOWER(email) = $1`,
     [email]
   );
   return rows[0] || null;
 };
 
-export const findUserByPhone = async (phone) => {
-  const { rows } = await pool.query(
+export const findUserByPhone = async (phone, db = pool) => {
+  const { rows } = await db.query(
     `SELECT ${USER_AUTH_COLUMNS} FROM users WHERE phone = $1`,
     [phone]
   );
   return rows[0] || null;
 };
 
-export const findUserById = async (userId) => {
-  const { rows } = await pool.query(
+export const findUserById = async (userId, db = pool) => {
+  const { rows } = await db.query(
     'SELECT id, name, email, phone, is_active FROM users WHERE id = $1',
     [userId]
   );
   return rows[0] || null;
 };
 
-export const findUserSchoolRoles = async (userId) => {
-  const { rows } = await pool.query(
+export const findUserSchoolRoles = async (userId, db = pool) => {
+  const { rows } = await db.query(
     `SELECT usr.school_id, s.name AS school_name, s.code AS school_code, usr.role
      FROM user_school_roles usr
      JOIN schools s ON s.id = usr.school_id
@@ -38,8 +38,8 @@ export const findUserSchoolRoles = async (userId) => {
   return rows;
 };
 
-export const findUserRolesInSchool = async (userId, schoolId) => {
-  const { rows } = await pool.query(
+export const findUserRolesInSchool = async (userId, schoolId, db = pool) => {
+  const { rows } = await db.query(
     `SELECT role
      FROM user_school_roles
      WHERE user_id = $1 AND school_id = $2 AND is_active = TRUE`,
@@ -49,12 +49,12 @@ export const findUserRolesInSchool = async (userId, schoolId) => {
 };
 
 // Feature 2: Lookup by Employee ID (teachers/staff) or Scholar ID (students)
-export const findUsersByCode = async (code, schoolCode = null) => {
+export const findUsersByCode = async (code, schoolCode = null, db = pool) => {
   const params = [code];
   const schoolFilter = schoolCode ? 'AND UPPER(s.code) = $2' : '';
   if (schoolCode) params.push(schoolCode.trim().toUpperCase());
 
-  const { rows } = await pool.query(
+  const { rows } = await db.query(
     `SELECT u.id, u.name, u.email, u.phone, u.password_hash, u.is_active,
             s.id AS school_id, s.code AS school_code, s.name AS school_name,
             matched.source_role
@@ -79,16 +79,19 @@ export const findUsersByCode = async (code, schoolCode = null) => {
   return rows;
 };
 
-export const saveRefreshToken = async ({ userId, tokenHash, expiresAt, userAgent, ipAddress }) => {
-  await pool.query(
+export const saveRefreshToken = async (
+  { userId, tokenHash, expiresAt, userAgent, ipAddress },
+  db = pool
+) => {
+  await db.query(
     `INSERT INTO refresh_tokens (user_id, token_hash, expires_at, user_agent, ip_address)
      VALUES ($1, $2, $3, $4, $5)`,
     [userId, tokenHash, expiresAt, userAgent || null, ipAddress || null]
   );
 };
 
-export const findRefreshTokenByHash = async (tokenHash) => {
-  const { rows } = await pool.query(
+export const findRefreshTokenByHash = async (tokenHash, db = pool) => {
+  const { rows } = await db.query(
     `SELECT id, user_id, token_hash, expires_at, revoked_at, replaced_by_token_hash
      FROM refresh_tokens
      WHERE token_hash = $1`,
@@ -97,8 +100,12 @@ export const findRefreshTokenByHash = async (tokenHash) => {
   return rows[0] || null;
 };
 
-export const revokeRefreshToken = async (tokenHash, replacedByHash = null) => {
-  await pool.query(
+export const revokeRefreshToken = async (
+  tokenHash,
+  replacedByHash = null,
+  db = pool
+) => {
+  await db.query(
     `UPDATE refresh_tokens
      SET revoked_at = NOW(), replaced_by_token_hash = $2
      WHERE token_hash = $1 AND revoked_at IS NULL`,
@@ -106,8 +113,8 @@ export const revokeRefreshToken = async (tokenHash, replacedByHash = null) => {
   );
 };
 
-export const revokeAllUserRefreshTokens = async (userId) => {
-  await pool.query(
+export const revokeAllUserRefreshTokens = async (userId, db = pool) => {
+  await db.query(
     `UPDATE refresh_tokens
      SET revoked_at = NOW()
      WHERE user_id = $1 AND revoked_at IS NULL`,

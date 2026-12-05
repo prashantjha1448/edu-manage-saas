@@ -7,7 +7,7 @@ const router = Router();
 
 const loginRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 15,
   prefix: 'rl:login',
   message: 'Too many login attempts. Please try again later.',
 });

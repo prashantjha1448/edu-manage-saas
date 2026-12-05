@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import { ApiError } from './ApiError.js';
 
@@ -12,6 +13,7 @@ const getSecret = (envkey)=>{
 export const signAccessToken = (payload) => {
   return jwt.sign(payload, getSecret('JWT_ACCESS_SECRET'), {
     expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
+    jwtid: crypto.randomUUID(),
   });
 };
 
@@ -26,6 +28,7 @@ export const verifyAccessToken = (token) => {
 export const signRefreshToken = (payload) => {
   return jwt.sign(payload, getSecret('JWT_REFRESH_SECRET'), {
     expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
+    jwtid: crypto.randomUUID(),
   });
 };
 

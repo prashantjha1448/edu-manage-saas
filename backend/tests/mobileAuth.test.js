@@ -9,11 +9,23 @@ process.env.JWT_REFRESH_SECRET =
   process.env.JWT_REFRESH_SECRET || 'test-refresh-secret-key-0987654321';
 
 import app from '../src/app.js';
+import { pool } from '../src/config/db.js';
 import { errorHandler } from '../src/middlewares/errorHandler.js';
 import {
   createAuthenticate,
   createRequireSchoolRole,
 } from '../src/middlewares/auth.middleware.js';
+import {
+  findRefreshTokenByHash,
+  findUserByEmail,
+  findUserById,
+  findUserByPhone,
+  findUsersByCode,
+  findUserSchoolRoles,
+  revokeAllUserRefreshTokens,
+  revokeRefreshToken,
+  saveRefreshToken,
+} from '../src/modules/auth/auth.repository.js';
 import {
   getCurrentUser,
   loginWithPassword,
@@ -254,4 +266,160 @@ describe('A3 Mobile Login & clientType JWT Claim Security', () => {
       ['admin', 'teacher']
     );
   });
+});
+
+describe('A3 Live Neon DB Mobile Login & Refresh Persistence', () => {
+  it(
+    'persists hashed refresh_tokens, carries clientType=mobile on rotation, strips admin role, and rolls back cleanly',
+    { skip: process.env.RUN_LIVE_DB_TESTS !== '1' },
+    async () => {
+      const client = await pool.connect();
+      let liveServer;
+      try {
+        await client.query('BEGIN');
+
+        const s = await client.query(
+          `INSERT INTO schools (name, code) VALUES ('Tmp Mob School', 'TMP-MOB-1') RETURNING id`
+        );
+        const schoolId = s.rows[0].id;
+        const hash = await bcrypt.hash('MobSecret@123', 4);
+
+        const uAdmin = await client.query(
+          `INSERT INTO users (name, email, phone, password_hash)
+           VALUES ('Tmp Mob Admin', 'tmpmobadmin@school.in', '+919000000601', $1) RETURNING id`,
+          [hash]
+        );
+        const uDual = await client.query(
+          `INSERT INTO users (name, email, phone, password_hash)
+           VALUES ('Tmp Mob Dual', 'tmpmobdual@school.in', '+919000000602', $1) RETURNING id`,
+          [hash]
+        );
+        const adminUserId = uAdmin.rows[0].id;
+        const dualUserId = uDual.rows[0].id;
+
+        await client.query(
+          `INSERT INTO user_school_roles (user_id, school_id, role)
+           VALUES ($1, $3, 'admin'), ($2, $3, 'admin'), ($2, $3, 'teacher')`,
+          [adminUserId, dualUserId, schoolId]
+        );
+
+        const liveDeps = {
+          findUserByEmail: (email) => findUserByEmail(email, client),
+          findUserByPhone: (phone) => findUserByPhone(phone, client),
+          findUsersByCode: (code, sc) => findUsersByCode(code, sc, client),
+          findUserSchoolRoles: (uid) => findUserSchoolRoles(uid, client),
+          findUserById: (uid) => findUserById(uid, client),
+          saveRefreshToken: (payload) => saveRefreshToken(payload, client),
+          findRefreshTokenByHash: (h) => findRefreshTokenByHash(h, client),
+          revokeRefreshToken: (h, rep) => revokeRefreshToken(h, rep, client),
+          revokeAllUserRefreshTokens: (uid) => revokeAllUserRefreshTokens(uid, client),
+        };
+
+        // 1. Admin-only mobile login -> 403 and zero refresh_tokens written
+        await client.query('SAVEPOINT sp_admin_only_mob');
+        await assert.rejects(
+          () =>
+            loginWithPassword(
+              {
+                identifier: 'tmpmobadmin@school.in',
+                password: 'MobSecret@123',
+                clientType: 'mobile',
+              },
+              liveDeps
+            ),
+          { statusCode: 403, message: 'Admin access web par hai' }
+        );
+        const adminToks = await client.query(
+          'SELECT COUNT(*)::int AS cnt FROM refresh_tokens WHERE user_id = $1',
+          [adminUserId]
+        );
+        assert.equal(adminToks.rows[0].cnt, 0);
+        await client.query('ROLLBACK TO SAVEPOINT sp_admin_only_mob');
+
+        // 2. Dual-role mobile login -> strips admin, writes 1 active row in refresh_tokens
+        const mobSession = await loginWithPassword(
+          {
+            identifier: 'tmpmobdual@school.in',
+            password: 'MobSecret@123',
+            clientType: 'mobile',
+            userAgent: 'Dart/3.x',
+            ipAddress: '127.0.0.1',
+          },
+          liveDeps
+        );
+        assert.deepEqual(
+          mobSession.roles.map((r) => r.role),
+          ['teacher']
+        );
+        assert.equal(verifyAccessToken(mobSession.accessToken).clientType, 'mobile');
+
+        const toksAfterLogin = await client.query(
+          'SELECT revoked_at FROM refresh_tokens WHERE user_id = $1',
+          [dualUserId]
+        );
+        assert.equal(toksAfterLogin.rows.length, 1);
+        assert.equal(toksAfterLogin.rows[0].revoked_at, null);
+
+        // 3. Refresh carries clientType='mobile', revokes old row, and inserts rotated row
+        const refreshed = await refreshSession(
+          { rawRefreshToken: mobSession.refreshToken },
+          liveDeps
+        );
+        assert.equal(refreshed.clientType, 'mobile');
+        assert.equal(verifyAccessToken(refreshed.accessToken).clientType, 'mobile');
+        assert.equal(verifyRefreshToken(refreshed.refreshToken).clientType, 'mobile');
+
+        const toksAfterRefresh = await client.query(
+          'SELECT revoked_at, replaced_by_token_hash FROM refresh_tokens WHERE user_id = $1 ORDER BY id',
+          [dualUserId]
+        );
+        assert.equal(toksAfterRefresh.rows.length, 2);
+        assert.ok(toksAfterRefresh.rows[0].revoked_at);
+        assert.ok(toksAfterRefresh.rows[0].replaced_by_token_hash);
+        assert.equal(toksAfterRefresh.rows[1].revoked_at, null);
+
+        // 4. Refreshed mobile token blocks admin route on Express with real DB roles
+        const liveApp = express();
+        const authMw = createAuthenticate({
+          findUserById: (uid) => findUserById(uid, client),
+        });
+        const roleMw = createRequireSchoolRole({
+          findUserRolesInSchool: (uid, sid) =>
+            findUserSchoolRoles(uid, client).then((rows) =>
+              rows.filter((r) => r.school_id === sid).map((r) => r.role)
+            ),
+        });
+        liveApp.get(
+          '/schools/:schoolId/admin/dashboard',
+          authMw,
+          roleMw('admin'),
+          (req, res) => res.json({ success: true })
+        );
+        liveApp.use(errorHandler);
+
+        let liveBaseUrl;
+        await new Promise((resolve) => {
+          liveServer = liveApp.listen(0, () => {
+            liveBaseUrl = `http://127.0.0.1:${liveServer.address().port}`;
+            resolve();
+          });
+        });
+
+        const adminRes = await fetch(
+          `${liveBaseUrl}/schools/${schoolId}/admin/dashboard`,
+          { headers: { Authorization: `Bearer ${refreshed.accessToken}` } }
+        );
+        const adminBody = await adminRes.json();
+        assert.equal(adminRes.status, 403);
+        assert.equal(adminBody.message, 'Admin access web par hai');
+      } finally {
+        if (liveServer) {
+          await new Promise((resolve) => liveServer.close(resolve));
+        }
+        await client.query('ROLLBACK');
+        client.release();
+        await pool.end();
+      }
+    }
+  );
 });

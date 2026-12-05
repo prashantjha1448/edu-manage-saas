@@ -1,10 +1,12 @@
 import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
-import morgan from 'morgan'
 import cookieParser from 'cookie-parser'
 import { pool } from './config/db.js'
+import { ApiError } from './utils/ApiError.js'
+import { requestLogger } from './utils/logger.js'
 import { createRateLimiter } from './utils/rateLimiter.js'
+import { openApiSpec, renderDocsHtml } from './docs/openapi.js'
 import authRoutes, { meRouter } from './modules/auth/auth.routes.js'
 import studentsRoutes from './modules/students/students.routes.js'
 import transfersRoutes from './modules/transfers/transfers.routes.js'
@@ -33,8 +35,25 @@ const apiLimiter = createRateLimiter({
     message: 'Too many requests. Please slow down.',
 })
 
+export const getAllowedOrigins = (env = process.env) => {
+    const raw = env.CLIENT_URL || (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173,http://127.0.0.1:5173');
+    return new Set(
+        raw
+            .split(',')
+            .map((item) => item.trim())
+            .filter(Boolean)
+    );
+};
+
 app.use(helmet())
-app.use(cors({origin: process.env.CLIENT_URL , credentials: true }))
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        if (getAllowedOrigins().has(origin)) return callback(null, true);
+        return callback(new ApiError(403, 'CORS origin not allowed'));
+    },
+    credentials: true,
+}))
 app.use(express.json({
     limit: '16kb',
     verify: (req, _res, buf) => {
@@ -42,7 +61,16 @@ app.use(express.json({
     },
 }))
 app.use(cookieParser())
-app.use(morgan('dev'))
+app.use(requestLogger)
+
+// API docs & health probes bypass strict /api/v1 brute-force throttling
+app.get('/api/v1/docs.json', (_req, res) => {
+    res.status(200).json(openApiSpec);
+})
+
+app.get('/api/v1/docs', (_req, res) => {
+    res.status(200).type('html').send(renderDocsHtml());
+})
 
 // Health probes & HMAC-verified payment webhooks bypass IP rate limiter
 app.get('/api/v1/health',(req , res)=>{
