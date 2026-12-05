@@ -114,3 +114,172 @@ export const revokeAllUserRefreshTokens = async (userId) => {
     [userId]
   );
 };
+
+export const findUserContexts = async (userId, db = pool) => {
+  const queries = [
+    [
+      `SELECT t.id AS context_id, t.school_id, s.code AS school_code, s.name AS school_name,
+              t.employee_code, t.qualification, t.specialization
+       FROM teachers t
+       JOIN schools s ON s.id = t.school_id
+       JOIN user_school_roles usr
+         ON usr.user_id = t.user_id AND usr.school_id = t.school_id AND usr.role = 'teacher'
+       WHERE t.user_id = $1 AND t.status = 'active' AND usr.is_active = TRUE
+       ORDER BY t.school_id, t.id`,
+      [userId],
+    ],
+    [
+      `SELECT st.id AS context_id, st.school_id, s.code AS school_code, s.name AS school_name,
+              st.scholar_number, st.full_name
+       FROM students st
+       JOIN schools s ON s.id = st.school_id
+       JOIN user_school_roles usr
+         ON usr.user_id = st.user_id AND usr.school_id = st.school_id AND usr.role = 'student'
+       WHERE st.user_id = $1 AND st.status = 'active' AND usr.is_active = TRUE
+       ORDER BY st.school_id, st.id`,
+      [userId],
+    ],
+    [
+      `SELECT sf.id AS context_id, sf.school_id, s.code AS school_code, s.name AS school_name,
+              sf.staff_type, sf.employee_code, sf.full_name
+       FROM staff sf
+       JOIN schools s ON s.id = sf.school_id
+       JOIN user_school_roles usr
+         ON usr.user_id = sf.user_id AND usr.school_id = sf.school_id AND usr.role = sf.staff_type
+       WHERE sf.user_id = $1
+         AND sf.staff_type IN ('guard', 'driver')
+         AND sf.status = 'active'
+         AND usr.is_active = TRUE
+       ORDER BY sf.school_id, sf.staff_type, sf.id`,
+      [userId],
+    ],
+    ['SELECT id FROM parents WHERE user_id = $1 LIMIT 1', [userId]],
+    [
+      `SELECT p.id AS parent_id, st.id AS context_id, st.id AS student_id,
+              st.school_id, s.code AS school_code, s.name AS school_name,
+              st.scholar_number, st.full_name, psr.relationship,
+              psr.is_primary_contact, psr.can_pickup
+       FROM parents p
+       JOIN parent_student_relationships psr ON psr.parent_id = p.id
+       JOIN students st ON st.id = psr.student_id
+       JOIN schools s ON s.id = st.school_id
+       JOIN user_school_roles usr
+         ON usr.user_id = p.user_id AND usr.school_id = st.school_id AND usr.role = 'parent'
+       WHERE p.user_id = $1 AND st.status = 'active' AND usr.is_active = TRUE
+       ORDER BY st.school_id, st.id`,
+      [userId],
+    ],
+  ];
+
+  // Run concurrently on pool, sequentially on a single transaction Client
+  const results =
+    db === pool
+      ? await Promise.all(queries.map(([sql, params]) => db.query(sql, params)))
+      : await queries.reduce(
+          async (accPromise, [sql, params]) => {
+            const acc = await accPromise;
+            acc.push(await db.query(sql, params));
+            return acc;
+          },
+          Promise.resolve([])
+        );
+
+  const [teacherRes, studentRes, staffRes, parentRowRes, parentChildrenRes] = results;
+
+  return {
+    teachers: teacherRes.rows,
+    students: studentRes.rows,
+    staff: staffRes.rows,
+    parentId: parentRowRes.rows[0]?.id ?? null,
+    parentChildren: parentChildrenRes.rows,
+  };
+};
+
+export const verifyUserContextOwnership = async (
+  { userId, contextType, contextId },
+  db = pool
+) => {
+  if (contextType === 'teacher') {
+    const { rows } = await db.query(
+      `SELECT t.id, t.school_id, t.employee_code
+       FROM teachers t
+       JOIN user_school_roles usr
+         ON usr.user_id = t.user_id AND usr.school_id = t.school_id AND usr.role = 'teacher'
+       WHERE t.id = $1 AND t.user_id = $2 AND t.status = 'active' AND usr.is_active = TRUE
+       LIMIT 1`,
+      [contextId, userId]
+    );
+    if (!rows[0]) return null;
+    return {
+      type: 'teacher',
+      id: Number(rows[0].id),
+      schoolId: Number(rows[0].school_id),
+      employeeCode: rows[0].employee_code,
+    };
+  }
+
+  if (contextType === 'student') {
+    const { rows } = await db.query(
+      `SELECT st.id, st.school_id, st.scholar_number
+       FROM students st
+       JOIN user_school_roles usr
+         ON usr.user_id = st.user_id AND usr.school_id = st.school_id AND usr.role = 'student'
+       WHERE st.id = $1 AND st.user_id = $2 AND st.status = 'active' AND usr.is_active = TRUE
+       LIMIT 1`,
+      [contextId, userId]
+    );
+    if (!rows[0]) return null;
+    return {
+      type: 'student',
+      id: Number(rows[0].id),
+      schoolId: Number(rows[0].school_id),
+      studentId: Number(rows[0].id),
+      scholarNumber: rows[0].scholar_number,
+    };
+  }
+
+  if (contextType === 'guard' || contextType === 'driver') {
+    const { rows } = await db.query(
+      `SELECT sf.id, sf.school_id, sf.staff_type, sf.employee_code
+       FROM staff sf
+       JOIN user_school_roles usr
+         ON usr.user_id = sf.user_id AND usr.school_id = sf.school_id AND usr.role = sf.staff_type
+       WHERE sf.id = $1 AND sf.user_id = $2 AND sf.staff_type = $3
+         AND sf.status = 'active' AND usr.is_active = TRUE
+       LIMIT 1`,
+      [contextId, userId, contextType]
+    );
+    if (!rows[0]) return null;
+    return {
+      type: rows[0].staff_type,
+      id: Number(rows[0].id),
+      schoolId: Number(rows[0].school_id),
+      employeeCode: rows[0].employee_code,
+    };
+  }
+
+  if (contextType === 'parent') {
+    const { rows } = await db.query(
+      `SELECT p.id AS parent_id, st.id AS student_id, st.school_id, psr.relationship
+       FROM parents p
+       JOIN parent_student_relationships psr ON psr.parent_id = p.id
+       JOIN students st ON st.id = psr.student_id
+       JOIN user_school_roles usr
+         ON usr.user_id = p.user_id AND usr.school_id = st.school_id AND usr.role = 'parent'
+       WHERE st.id = $1 AND p.user_id = $2 AND st.status = 'active' AND usr.is_active = TRUE
+       LIMIT 1`,
+      [contextId, userId]
+    );
+    if (!rows[0]) return null;
+    return {
+      type: 'parent',
+      id: Number(rows[0].student_id),
+      schoolId: Number(rows[0].school_id),
+      parentId: Number(rows[0].parent_id),
+      studentId: Number(rows[0].student_id),
+      relationship: rows[0].relationship,
+    };
+  }
+
+  return null;
+};

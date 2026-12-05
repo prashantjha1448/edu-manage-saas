@@ -1,6 +1,7 @@
 import { loginSchema } from './auth.schema.js';
 import {
   getCurrentUser,
+  getMyContexts,
   loginWithPassword,
   logoutUser,
   refreshSession,
@@ -25,6 +26,7 @@ export const login = async (req, res) => {
 
   const result = await loginWithPassword({
     ...payload,
+    clientType: 'web',
     userAgent: req.headers['user-agent'],
     ipAddress: req.ip,
   });
@@ -36,6 +38,30 @@ export const login = async (req, res) => {
     data: {
       user: result.user,
       roles: result.roles,
+      clientType: result.clientType,
+      accessToken: result.accessToken,
+    },
+  });
+};
+
+export const mobileLogin = async (req, res) => {
+  const payload = loginSchema.parse(req.body);
+
+  const result = await loginWithPassword({
+    ...payload,
+    clientType: 'mobile',
+    userAgent: req.headers['user-agent'],
+    ipAddress: req.ip,
+  });
+
+  res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
+
+  res.status(200).json({
+    success: true,
+    data: {
+      user: result.user,
+      roles: result.roles,
+      clientType: result.clientType,
       accessToken: result.accessToken,
     },
   });
@@ -71,7 +97,15 @@ export const logout = async (req, res) => {
 };
 
 export const me = async (req, res) => {
-  const data = await getCurrentUser(req.user.id);
+  const data = await getCurrentUser(req.user.id, req.clientType);
+  res.status(200).json({
+    success: true,
+    data,
+  });
+};
+
+export const meContexts = async (req, res) => {
+  const data = await getMyContexts(req.user.id);
   res.status(200).json({
     success: true,
     data,

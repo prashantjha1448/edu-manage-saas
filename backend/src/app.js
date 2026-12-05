@@ -5,7 +5,7 @@ import morgan from 'morgan'
 import cookieParser from 'cookie-parser'
 import { pool } from './config/db.js'
 import { createRateLimiter } from './utils/rateLimiter.js'
-import authRoutes from './modules/auth/auth.routes.js'
+import authRoutes, { meRouter } from './modules/auth/auth.routes.js'
 import studentsRoutes from './modules/students/students.routes.js'
 import transfersRoutes from './modules/transfers/transfers.routes.js'
 import onboardingRoutes from './modules/onboarding/onboarding.routes.js'
@@ -64,6 +64,7 @@ app.use('/api/v1/webhooks', razorpayWebhookRouter);
 app.use('/api/v1', apiLimiter)
 
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/me', meRouter);
 app.use('/api/v1/profiles', globalProfilesRouter);
 app.use('/api/v1/schools/:schoolId/students', studentsRoutes);
 app.use('/api/v1/schools/:schoolId/transfers', transfersRoutes);
