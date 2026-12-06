@@ -13,9 +13,11 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _otpFormKey = GlobalKey<FormState>();
   final _identifierCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _schoolCodeCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
   bool _obscurePassword = true;
   bool _showSchoolCode = false;
 
@@ -24,16 +26,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _identifierCtrl.dispose();
     _passwordCtrl.dispose();
     _schoolCodeCtrl.dispose();
+    _otpCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    _otpCtrl.clear();
     await ref.read(authControllerProvider.notifier).login(
           identifier: _identifierCtrl.text,
           password: _passwordCtrl.text,
           schoolCode: _showSchoolCode ? _schoolCodeCtrl.text : null,
         );
+  }
+
+  Future<void> _submitOtp() async {
+    if (!_otpFormKey.currentState!.validate()) return;
+    await ref.read(authControllerProvider.notifier).verifyMobile2fa(_otpCtrl.text);
   }
 
   @override
@@ -42,6 +51,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final config = ref.watch(appConfigProvider);
     final isLoading = authAsync.isLoading;
     final banner = authAsync.value?.sessionBanner;
+    final mfaChallenge = authAsync.value?.mfaChallenge;
     final error = authAsync.hasError ? authAsync.error : null;
 
     String? errorMessage;
@@ -58,7 +68,131 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Form(
+              child: mfaChallenge != null
+                  ? Form(
+                      key: _otpFormKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            width: 60,
+                            height: 60,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: const Icon(
+                              Icons.mark_email_read_outlined,
+                              size: 32,
+                              color: Color(0xFF2563EB),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Verify Login OTP',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Enter the 6-digit verification code sent to your registered ${mfaChallenge.channel}.',
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 18),
+                          if (errorMessage != null) ...[
+                            _AlertBanner(
+                              icon: Icons.error_outline,
+                              color: Colors.red.shade800,
+                              background: Colors.red.shade50,
+                              message: errorMessage,
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          if (!config.isProduction &&
+                              mfaChallenge.devOtp != null &&
+                              mfaChallenge.devOtp!.isNotEmpty) ...[
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: const Color(0xFFF59E0B)),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Dev OTP: ${mfaChallenge.devOtp}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _otpCtrl.text = mfaChallenge.devOtp!;
+                                      });
+                                    },
+                                    child: const Text('Fill OTP'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          TextFormField(
+                            controller: _otpCtrl,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            autofillHints: const [AutofillHints.oneTimeCode],
+                            decoration: const InputDecoration(
+                              labelText: '6-Digit OTP Code',
+                              prefixIcon: Icon(Icons.pin_outlined),
+                              counterText: '',
+                            ),
+                            validator: (v) {
+                              final digits = (v ?? '').trim();
+                              if (!RegExp(r'^\d{6}$').hasMatch(digits)) {
+                                return 'Enter valid 6-digit OTP';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: isLoading ? null : _submitOtp,
+                            child: isLoading
+                                ? const SizedBox(
+                                    height: 20,
+                                    width: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text('Verify & Continue'),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton(
+                            onPressed: isLoading
+                                ? null
+                                : () {
+                                    _otpCtrl.clear();
+                                    ref
+                                        .read(authControllerProvider.notifier)
+                                        .cancelMfaChallenge();
+                                  },
+                            child: const Text('Back to Sign In'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

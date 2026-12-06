@@ -20,6 +20,8 @@ import schoolProfilesRoutes, { globalProfilesRouter } from './modules/profiles/p
 import transportRoutes from './modules/transport/transport.routes.js'
 import adminRoutes from './modules/admin/admin.routes.js'
 import platformRoutes from './modules/platform/platform.routes.js'
+import leavesRoutes from './modules/leaves/leaves.routes.js'
+import salaryRoutes from './modules/salary/salary.routes.js'
 import { errorHandler, notFound } from './middlewares/errorHandler.js'
 
 
@@ -116,6 +118,8 @@ app.use('/api/v1/schools/:schoolId/onboarding', onboardingRoutes);
 app.use('/api/v1/schools/:schoolId/attendance', attendanceRoutes);
 app.use('/api/v1/schools/:schoolId/fees', feesRoutes);
 app.use('/api/v1/schools/:schoolId/academics', academicsRoutes);
+app.use('/api/v1/schools/:schoolId/leaves', leavesRoutes);
+app.use('/api/v1/schools/:schoolId/salary-slips', salaryRoutes);
 app.use('/api/v1/schools/:schoolId/notifications', notificationsRoutes);
 app.use('/api/v1/schools/:schoolId/profiles', schoolProfilesRoutes);
 app.use('/api/v1/schools/:schoolId/transport', transportRoutes);

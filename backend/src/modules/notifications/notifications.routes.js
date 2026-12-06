@@ -5,6 +5,7 @@ import {
   broadcast,
   createSocialPost,
   getNotifications,
+  getSchoolAnnouncements,
   getSocialFeed,
   likeSocialPost,
   markRead,
@@ -13,6 +14,9 @@ import {
 const router = Router({ mergeParams: true });
 
 router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('notifications'));
+
+// Postgres-backed school & platform announcements (always available even without MongoDB)
+router.get('/announcements', requireSchoolRole(), getSchoolAnnouncements);
 
 // Personal notifications
 router.get('/', requireSchoolRole(), getNotifications);

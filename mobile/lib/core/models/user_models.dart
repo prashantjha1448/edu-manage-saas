@@ -82,6 +82,12 @@ class LinkedChild {
     required this.relationship,
     required this.isPrimaryContact,
     required this.canPickup,
+    this.academicYearId,
+    this.classId,
+    this.sectionId,
+    this.className,
+    this.sectionName,
+    this.rollNumber,
   });
 
   final int id;
@@ -90,6 +96,18 @@ class LinkedChild {
   final String relationship;
   final bool isPrimaryContact;
   final bool canPickup;
+  final int? academicYearId;
+  final int? classId;
+  final int? sectionId;
+  final String? className;
+  final String? sectionName;
+  final int? rollNumber;
+
+  String get classSectionLabel {
+    if (className == null || className!.isEmpty) return '';
+    if (sectionName == null || sectionName!.isEmpty) return className!;
+    return '$className • $sectionName';
+  }
 
   factory LinkedChild.fromJson(Map<String, dynamic> json) {
     return LinkedChild(
@@ -99,6 +117,12 @@ class LinkedChild {
       relationship: (json['relationship'] as String?) ?? 'parent',
       isPrimaryContact: (json['isPrimaryContact'] as bool?) ?? false,
       canPickup: (json['canPickup'] as bool?) ?? false,
+      academicYearId: (json['academicYearId'] as num?)?.toInt(),
+      classId: (json['classId'] as num?)?.toInt(),
+      sectionId: (json['sectionId'] as num?)?.toInt(),
+      className: json['className'] as String?,
+      sectionName: json['sectionName'] as String?,
+      rollNumber: (json['rollNumber'] as num?)?.toInt(),
     );
   }
 
@@ -109,6 +133,12 @@ class LinkedChild {
         'relationship': relationship,
         'isPrimaryContact': isPrimaryContact,
         'canPickup': canPickup,
+        if (academicYearId != null) 'academicYearId': academicYearId,
+        if (classId != null) 'classId': classId,
+        if (sectionId != null) 'sectionId': sectionId,
+        if (className != null) 'className': className,
+        if (sectionName != null) 'sectionName': sectionName,
+        if (rollNumber != null) 'rollNumber': rollNumber,
       };
 }
 
@@ -119,6 +149,7 @@ class AppContext {
     required this.schoolId,
     required this.schoolCode,
     required this.schoolName,
+    this.schoolLogoUrl,
     this.employeeCode,
     this.qualification,
     this.specialization,
@@ -126,6 +157,12 @@ class AppContext {
     this.fullName,
     this.parentId,
     this.student,
+    this.academicYearId,
+    this.classId,
+    this.sectionId,
+    this.className,
+    this.sectionName,
+    this.rollNumber,
   });
 
   final ContextType type;
@@ -133,6 +170,7 @@ class AppContext {
   final int schoolId;
   final String schoolCode;
   final String schoolName;
+  final String? schoolLogoUrl;
   final String? employeeCode;
   final String? qualification;
   final String? specialization;
@@ -140,8 +178,38 @@ class AppContext {
   final String? fullName;
   final int? parentId;
   final LinkedChild? student;
+  final int? academicYearId;
+  final int? classId;
+  final int? sectionId;
+  final String? className;
+  final String? sectionName;
+  final int? rollNumber;
 
   String get identityKey => '${type.apiValue}:$contextId:$schoolId';
+
+  String get shortSchoolName {
+    final cleaned = schoolName.trim();
+    if (cleaned.length <= 24) return cleaned;
+    return schoolCode.trim().isNotEmpty ? schoolCode.trim() : '${cleaned.substring(0, 21)}...';
+  }
+
+  String get classSectionLabel {
+    if (type == ContextType.parent && student != null) {
+      return student!.classSectionLabel;
+    }
+    if (className == null || className!.isEmpty) return '';
+    if (sectionName == null || sectionName!.isEmpty) return className!;
+    return '$className • $sectionName';
+  }
+
+  int? get resolvedAcademicYearId =>
+      type == ContextType.parent ? (student?.academicYearId ?? academicYearId) : academicYearId;
+
+  int? get resolvedClassId =>
+      type == ContextType.parent ? (student?.classId ?? classId) : classId;
+
+  int? get resolvedSectionId =>
+      type == ContextType.parent ? (student?.sectionId ?? sectionId) : sectionId;
 
   String get primaryTitle {
     if (type == ContextType.parent && student != null) {
@@ -185,6 +253,7 @@ class AppContext {
       schoolId: (json['schoolId'] as num).toInt(),
       schoolCode: (json['schoolCode'] as String?) ?? '',
       schoolName: (json['schoolName'] as String?) ?? '',
+      schoolLogoUrl: json['schoolLogoUrl'] as String?,
       employeeCode: json['employeeCode'] as String?,
       qualification: json['qualification'] as String?,
       specialization: json['specialization'] as String?,
@@ -194,6 +263,12 @@ class AppContext {
       student: studentMap is Map<String, dynamic>
           ? LinkedChild.fromJson(studentMap)
           : null,
+      academicYearId: (json['academicYearId'] as num?)?.toInt(),
+      classId: (json['classId'] as num?)?.toInt(),
+      sectionId: (json['sectionId'] as num?)?.toInt(),
+      className: json['className'] as String?,
+      sectionName: json['sectionName'] as String?,
+      rollNumber: (json['rollNumber'] as num?)?.toInt(),
     );
   }
 
@@ -203,6 +278,7 @@ class AppContext {
         'schoolId': schoolId,
         'schoolCode': schoolCode,
         'schoolName': schoolName,
+        if (schoolLogoUrl != null) 'schoolLogoUrl': schoolLogoUrl,
         'employeeCode': employeeCode,
         'qualification': qualification,
         'specialization': specialization,
@@ -210,5 +286,11 @@ class AppContext {
         'fullName': fullName,
         'parentId': parentId,
         'student': student?.toJson(),
+        if (academicYearId != null) 'academicYearId': academicYearId,
+        if (classId != null) 'classId': classId,
+        if (sectionId != null) 'sectionId': sectionId,
+        if (className != null) 'className': className,
+        if (sectionName != null) 'sectionName': sectionName,
+        if (rollNumber != null) 'rollNumber': rollNumber,
       };
 }

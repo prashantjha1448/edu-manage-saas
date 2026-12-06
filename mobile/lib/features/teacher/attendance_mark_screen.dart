@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/state/auth_controller.dart';
+import '../../core/widgets/app_ui_kit.dart';
 import '../../data/school_repository.dart';
 
 class AttendanceMarkScreen extends ConsumerStatefulWidget {
-  const AttendanceMarkScreen({super.key});
+  const AttendanceMarkScreen({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<AttendanceMarkScreen> createState() =>
@@ -111,6 +113,16 @@ class _AttendanceMarkScreenState extends ConsumerState<AttendanceMarkScreen> {
   Future<void> _saveBulk() async {
     final active = ref.read(authControllerProvider).value?.activeContext;
     if (active == null || _classId == null || _students.isEmpty) return;
+
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: 'Save Class Attendance',
+      message:
+          'Submit attendance for ${_students.length} students on ${DateFormat('yyyy-MM-dd').format(_date)}?',
+      confirmLabel: 'Save Attendance',
+    );
+    if (!confirmed) return;
+
     setState(() => _saving = true);
     try {
       final records = _statuses.entries
@@ -139,156 +151,167 @@ class _AttendanceMarkScreenState extends ConsumerState<AttendanceMarkScreen> {
   @override
   Widget build(BuildContext context) {
     final dateStr = DateFormat('yyyy-MM-dd').format(_date);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Mark Class Attendance')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            initialValue: _classId,
-                            decoration: const InputDecoration(labelText: 'Class'),
-                            items: _classes
-                                .map(
-                                  (c) => DropdownMenuItem(
-                                    value: (c['id'] as num).toInt(),
-                                    child: Text((c['name'] as String?) ?? ''),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _classId = v);
-                                _loadSections(v);
-                              }
-                            },
-                          ),
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _classId,
+                          decoration: const InputDecoration(labelText: 'Class'),
+                          items: _classes
+                              .map(
+                                (c) => DropdownMenuItem(
+                                  value: (c['id'] as num).toInt(),
+                                  child: Text((c['name'] as String?) ?? ''),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _classId = v);
+                              _loadSections(v);
+                            }
+                          },
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            initialValue: _sectionId,
-                            decoration:
-                                const InputDecoration(labelText: 'Section'),
-                            items: _sections
-                                .map(
-                                  (s) => DropdownMenuItem(
-                                    value: (s['id'] as num).toInt(),
-                                    child: Text((s['name'] as String?) ?? ''),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (v) {
-                              setState(() => _sectionId = v);
-                              _loadSheet();
-                            },
-                          ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _sectionId,
+                          decoration:
+                              const InputDecoration(labelText: 'Section'),
+                          items: _sections
+                              .map(
+                                (s) => DropdownMenuItem(
+                                  value: (s['id'] as num).toInt(),
+                                  child: Text((s['name'] as String?) ?? ''),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) {
+                            setState(() => _sectionId = v);
+                            _loadSheet();
+                          },
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(Icons.calendar_today, size: 16),
-                            label: Text('Date: $dateStr'),
-                            onPressed: () async {
-                              final picked = await showDatePicker(
-                                context: context,
-                                initialDate: _date,
-                                firstDate: DateTime(2025),
-                                lastDate: DateTime(2028),
-                              );
-                              if (picked != null) {
-                                setState(() => _date = picked);
-                                await _loadSheet();
-                              }
-                            },
-                          ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.calendar_today, size: 16),
+                          label: Text('Date: $dateStr'),
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _date,
+                              firstDate: DateTime(2025),
+                              lastDate: DateTime(2028),
+                            );
+                            if (picked != null) {
+                              setState(() => _date = picked);
+                              await _loadSheet();
+                            }
+                          },
                         ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          onPressed: _saving || _students.isEmpty ? null : _saveBulk,
-                          child: Text(_saving ? 'Saving...' : 'Save All'),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed:
+                            _saving || _students.isEmpty ? null : _saveBulk,
+                        child: Text(_saving ? 'Saving...' : 'Save All'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(child: Text(_error!))
-                    : _students.isEmpty
-                        ? const Center(
-                            child: Text('No enrolled students in this section.'),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            itemCount: _students.length,
-                            itemBuilder: (ctx, i) {
-                              final st = _students[i];
-                              final id = (st['student_id'] as num? ?? st['id'] as num)
-                                  .toInt();
-                              final current = _statuses[id] ?? 'present';
-                              return Card(
-                                child: ListTile(
-                                  title: Text(
-                                    (st['full_name'] as String?) ?? 'Student #$id',
-                                  ),
-                                  subtitle: Text(
-                                    'Scholar: ${st['scholar_number'] ?? '-'}',
-                                  ),
-                                  trailing: DropdownButton<String>(
-                                    value: current,
-                                    items: const [
-                                      DropdownMenuItem(
-                                        value: 'present',
-                                        child: Text('Present'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'absent',
-                                        child: Text('Absent'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'late',
-                                        child: Text('Late'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'half_day',
-                                        child: Text('Half Day'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: 'excused',
-                                        child: Text('Excused'),
-                                      ),
-                                    ],
-                                    onChanged: (v) {
-                                      if (v != null) {
-                                        setState(() => _statuses[id] = v);
-                                      }
-                                    },
-                                  ),
+        ),
+        Expanded(
+          child: _loading
+              ? const SkeletonListView(itemCount: 4)
+              : _error != null
+                  ? ErrorRetryView(message: _error!, onRetry: _loadSheet)
+                  : _students.isEmpty
+                      ? const EmptyStateView(
+                          icon: Icons.groups_outlined,
+                          title: 'No Students Found',
+                          message:
+                              'No enrolled students were found for this section.',
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                          itemCount: _students.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (ctx, i) {
+                            final st = _students[i];
+                            final id =
+                                (st['student_id'] as num? ?? st['id'] as num)
+                                    .toInt();
+                            final current = _statuses[id] ?? 'present';
+                            return Card(
+                              child: ListTile(
+                                title: Text(
+                                  (st['full_name'] as String?) ?? 'Student #$id',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600),
                                 ),
-                              );
-                            },
-                          ),
-          ),
-        ],
-      ),
+                                subtitle: Text(
+                                  'Scholar: ${st['scholar_number'] ?? '-'}',
+                                ),
+                                trailing: DropdownButton<String>(
+                                  value: current,
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: 'present',
+                                      child: Text('Present'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'absent',
+                                      child: Text('Absent'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'late',
+                                      child: Text('Late'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'half_day',
+                                      child: Text('Half Day'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'excused',
+                                      child: Text('Excused'),
+                                    ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _statuses[id] = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+        ),
+      ],
+    );
+
+    if (widget.embedded) return body;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Mark Class Attendance')),
+      body: body,
     );
   }
 }

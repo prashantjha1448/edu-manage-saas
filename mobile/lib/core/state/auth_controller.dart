@@ -1,9 +1,24 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/app_config.dart';
 import '../models/user_models.dart';
 import '../network/api_client.dart';
 import '../network/api_exception.dart';
 import '../security/secure_storage.dart';
+
+class MobileMfaChallenge {
+  const MobileMfaChallenge({
+    required this.mfaToken,
+    required this.channel,
+    required this.expiresInSeconds,
+    this.devOtp,
+  });
+
+  final String mfaToken;
+  final String channel;
+  final int expiresInSeconds;
+  final String? devOtp;
+}
 
 class AuthState {
   const AuthState({
@@ -13,6 +28,7 @@ class AuthState {
     this.contexts = const [],
     this.activeContext,
     this.sessionBanner,
+    this.mfaChallenge,
   });
 
   final bool isInitialized;
@@ -21,6 +37,7 @@ class AuthState {
   final List<AppContext> contexts;
   final AppContext? activeContext;
   final String? sessionBanner;
+  final MobileMfaChallenge? mfaChallenge;
 
   bool get needsContextSelection => isAuthenticated && activeContext == null;
 
@@ -33,6 +50,8 @@ class AuthState {
     bool clearActiveContext = false,
     String? sessionBanner,
     bool clearBanner = false,
+    MobileMfaChallenge? mfaChallenge,
+    bool clearMfaChallenge = false,
   }) {
     return AuthState(
       isInitialized: isInitialized ?? this.isInitialized,
@@ -43,6 +62,8 @@ class AuthState {
           clearActiveContext ? null : (activeContext ?? this.activeContext),
       sessionBanner:
           clearBanner ? null : (sessionBanner ?? this.sessionBanner),
+      mfaChallenge:
+          clearMfaChallenge ? null : (mfaChallenge ?? this.mfaChallenge),
     );
   }
 }
@@ -102,6 +123,7 @@ class AuthController extends AsyncNotifier<AuthState> {
   }) async {
     final api = ref.read(apiClientProvider);
     final storage = ref.read(secureStorageProvider);
+    final config = ref.read(appConfigProvider);
 
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
@@ -116,6 +138,23 @@ class AuthController extends AsyncNotifier<AuthState> {
       );
 
       final data = res['data'] as Map<String, dynamic>?;
+      final requires2fa = data?['requires2fa'] == true;
+      final mfaToken = data?['mfaToken'] as String?;
+
+      if (requires2fa && mfaToken != null && mfaToken.isNotEmpty) {
+        final rawDevOtp = data?['devOtp'] as String?;
+        return AuthState(
+          isInitialized: true,
+          isAuthenticated: false,
+          mfaChallenge: MobileMfaChallenge(
+            mfaToken: mfaToken,
+            channel: (data?['channel'] as String?) ?? 'email',
+            expiresInSeconds: (data?['expiresInSeconds'] as num?)?.toInt() ?? 600,
+            devOtp: (!config.isProduction && kDebugMode) ? rawDevOtp : null,
+          ),
+        );
+      }
+
       final accessToken = data?['accessToken'] as String?;
       if (accessToken == null || accessToken.isEmpty) {
         throw const ApiException(message: 'Authentication token missing from response');
@@ -124,6 +163,37 @@ class AuthController extends AsyncNotifier<AuthState> {
       await storage.saveAccessToken(accessToken);
       return _loadContextsAndRestoreSelection(api: api, storage: storage);
     });
+  }
+
+  Future<void> verifyMobile2fa(String otp) async {
+    final challenge = state.value?.mfaChallenge;
+    if (challenge == null) return;
+    final api = ref.read(apiClientProvider);
+    final storage = ref.read(secureStorageProvider);
+
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      final res = await api.post(
+        '/auth/mobile/verify-2fa',
+        data: {
+          'mfaToken': challenge.mfaToken,
+          'otp': otp.trim(),
+        },
+      );
+      final data = res['data'] as Map<String, dynamic>?;
+      final accessToken = data?['accessToken'] as String?;
+      if (accessToken == null || accessToken.isEmpty) {
+        throw const ApiException(message: 'Verification failed: missing access token');
+      }
+      await storage.saveAccessToken(accessToken);
+      return _loadContextsAndRestoreSelection(api: api, storage: storage);
+    });
+  }
+
+  void cancelMfaChallenge() {
+    state = const AsyncData(
+      AuthState(isInitialized: true, isAuthenticated: false),
+    );
   }
 
   Future<AuthState> _loadContextsAndRestoreSelection({

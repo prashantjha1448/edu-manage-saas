@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/state/auth_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_ui_kit.dart';
 import '../../data/school_repository.dart';
 
 class AttendanceHistoryScreen extends ConsumerStatefulWidget {
@@ -70,17 +72,30 @@ class _AttendanceHistoryScreenState
             .toList() ??
         const [];
 
+    final total = (summary['total'] as num?)?.toInt() ?? 0;
+    final present = (summary['present'] as num?)?.toInt() ?? 0;
+    final absent = (summary['absent'] as num?)?.toInt() ?? 0;
+    final late = (summary['late'] as num?)?.toInt() ?? 0;
+    final percentage = total > 0 ? (present / total) * 100.0 : 0.0;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Attendance Record (Last 30 Days)')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonListView(itemCount: 4)
           : _error != null
-              ? Center(child: Text(_error!))
+              ? ErrorRetryView(message: _error!, onRetry: _load)
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      AttendanceProgressCard(
+                        title: '30-Day Attendance Summary',
+                        percentage: percentage,
+                        presentCount: present,
+                        totalCount: total,
+                      ),
+                      const SizedBox(height: 10),
                       Card(
                         child: Padding(
                           padding: const EdgeInsets.all(14),
@@ -89,47 +104,53 @@ class _AttendanceHistoryScreenState
                             children: [
                               _StatChip(
                                 label: 'Total',
-                                value: '${summary['total'] ?? 0}',
-                                color: Colors.blue,
+                                value: '$total',
+                                color: AppColors.primary,
                               ),
                               _StatChip(
                                 label: 'Present',
-                                value: '${summary['present'] ?? 0}',
-                                color: Colors.green,
+                                value: '$present',
+                                color: AppColors.success,
                               ),
                               _StatChip(
                                 label: 'Absent',
-                                value: '${summary['absent'] ?? 0}',
-                                color: Colors.red,
+                                value: '$absent',
+                                color: AppColors.error,
                               ),
                               _StatChip(
                                 label: 'Late',
-                                value: '${summary['late'] ?? 0}',
-                                color: Colors.orange,
+                                value: '$late',
+                                color: AppColors.warning,
                               ),
                             ],
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
+                      const AppSectionHeader(title: 'Daily Log'),
+                      const SizedBox(height: 8),
                       if (records.isEmpty)
-                        const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('No attendance entries in the last 30 days.'),
-                          ),
+                        const EmptyStateView(
+                          icon: Icons.how_to_reg_outlined,
+                          title: 'No Attendance Records',
+                          message: 'No attendance entries in the last 30 days.',
                         )
                       else
-                        for (final r in records)
+                        for (final r in records) ...[
                           Card(
                             child: ListTile(
-                              title: Text('${r['attendance_date'] ?? ''}'),
+                              title: Text(
+                                '${r['attendance_date'] ?? ''}',
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
                               subtitle: Text((r['remarks'] as String?) ?? ''),
-                              trailing: Chip(
-                                label: Text((r['status'] as String?) ?? ''),
+                              trailing: StatusBadge(
+                                status: (r['status'] as String?) ?? 'present',
                               ),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                        ],
                     ],
                   ),
                 ),

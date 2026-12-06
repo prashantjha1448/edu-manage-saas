@@ -7,11 +7,14 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/state/auth_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_ui_kit.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../../data/school_repository.dart';
 
 class ProfileSettingsScreen extends ConsumerStatefulWidget {
-  const ProfileSettingsScreen({super.key});
+  const ProfileSettingsScreen({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<ProfileSettingsScreen> createState() =>
@@ -124,116 +127,166 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider).value;
+    final active = auth?.activeContext;
     final hasMultipleContexts = (auth?.contexts.length ?? 0) > 1;
+    final isStaff = active?.type.isStaffWithSalary ?? false;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Account & Privacy Settings')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
+    final body = _loading
+        ? const SkeletonListView(itemCount: 3)
+        : ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            children: [
+              Center(
+                child: Stack(
+                  alignment: Alignment.bottomRight,
+                  children: [
+                    CircleAvatar(
+                      radius: 44,
+                      backgroundColor: AppColors.primarySoft,
+                      foregroundColor: AppColors.primaryDark,
+                      backgroundImage:
+                          _avatarUrl != null && _avatarUrl!.isNotEmpty
+                              ? CachedNetworkImageProvider(
+                                  _avatarUrl!,
+                                  maxWidth: 256,
+                                  maxHeight: 256,
+                                )
+                              : null,
+                      child: _avatarUrl == null || _avatarUrl!.isEmpty
+                          ? const Icon(Icons.person, size: 42)
+                          : null,
+                    ),
+                    IconButton.filled(
+                      tooltip: 'Change photo via Android Photo Picker',
+                      icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                      onPressed: _saving ? null : _pickAndUploadAvatar,
+                    ),
+                  ],
+                ),
+              ),
+              if (active != null) ...[
+                const SizedBox(height: 10),
                 Center(
-                  child: Stack(
-                    alignment: Alignment.bottomRight,
-                    children: [
-                      CircleAvatar(
-                        radius: 44,
-                        backgroundImage:
-                            _avatarUrl != null && _avatarUrl!.isNotEmpty
-                                ? CachedNetworkImageProvider(
-                                    _avatarUrl!,
-                                    maxWidth: 256,
-                                    maxHeight: 256,
-                                  )
-                                : null,
-                        child: _avatarUrl == null || _avatarUrl!.isEmpty
-                            ? const Icon(Icons.person, size: 42)
-                            : null,
-                      ),
-                      IconButton.filled(
-                        tooltip: 'Change photo via Android Photo Picker',
-                        icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                        onPressed: _saving ? null : _pickAndUploadAvatar,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _nameCtrl,
-                          decoration: const InputDecoration(labelText: 'Full Name'),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _bioCtrl,
-                          maxLines: 2,
-                          decoration: const InputDecoration(labelText: 'Bio / Note'),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _saving ? null : _saveProfile,
-                          child: const Text('Save Profile'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (hasMultipleContexts)
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.swap_horiz),
-                      title: const Text('Switch Active Role / Child'),
-                      subtitle: Text(auth?.activeContext?.primaryTitle ?? ''),
-                      onTap: () => showContextSwitcherSheet(context, ref),
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                Card(
-                  child: Column(
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.privacy_tip_outlined),
-                        title: const Text('Privacy Policy'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push('/legal/privacy'),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.description_outlined),
-                        title: const Text('Terms & Conditions'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push('/legal/terms'),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(
-                          Icons.delete_forever_outlined,
-                          color: Colors.red,
-                        ),
-                        title: const Text('Account Deletion & Data Retention'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push('/legal/deletion'),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      ref.read(authControllerProvider.notifier).logout(),
-                  icon: const Icon(Icons.logout),
-                  label: const Text('Secure Sign Out'),
+                  child: StatusBadge(status: active.type.displayLabel),
                 ),
               ],
-            ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _nameCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Full Name'),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _bioCtrl,
+                        maxLines: 2,
+                        decoration:
+                            const InputDecoration(labelText: 'Bio / Note'),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _saving ? null : _saveProfile,
+                        child: const Text('Save Profile'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (hasMultipleContexts) ...[
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.swap_horiz,
+                        color: AppColors.primary),
+                    title: const Text(
+                      'Switch Active Role / Child',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(auth?.activeContext?.primaryTitle ?? ''),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => showContextSwitcherSheet(context, ref),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (isStaff) ...[
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.receipt_long_outlined,
+                        color: AppColors.primary),
+                    title: const Text(
+                      'Salary Slips',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text('Protected monthly payroll slips'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/staff/salary'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: const Text('Privacy Policy'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/legal/privacy'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.description_outlined),
+                      title: const Text('Terms & Conditions'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/legal/terms'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.delete_forever_outlined,
+                        color: AppColors.error,
+                      ),
+                      title: const Text('Account Deletion & Data Retention'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/legal/deletion'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final ok = await showAppConfirmDialog(
+                    context,
+                    title: 'Sign Out',
+                    message: 'Are you sure you want to sign out of this device?',
+                    confirmLabel: 'Sign Out',
+                    destructive: true,
+                  );
+                  if (ok && context.mounted) {
+                    await ref.read(authControllerProvider.notifier).logout();
+                  }
+                },
+                icon: const Icon(Icons.logout, color: AppColors.error),
+                label: const Text(
+                  'Secure Sign Out',
+                  style: TextStyle(color: AppColors.error),
+                ),
+              ),
+            ],
+          );
+
+    if (widget.embedded) return body;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Account & Privacy Settings')),
+      body: body,
     );
   }
 }

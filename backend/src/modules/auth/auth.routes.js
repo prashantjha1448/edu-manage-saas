@@ -11,6 +11,7 @@ import {
   mobileVerify2fa,
   postAcceptAdminInvite,
   postAdminEmailOtp,
+  postDeletionRequest,
   postPasswordResetConfirm,
   postPasswordResetRequest,
   refresh,
@@ -41,5 +42,6 @@ router.get('/me', authenticate, me);
 
 export const meRouter = Router();
 meRouter.get('/contexts', authenticate, meContexts);
+meRouter.post('/deletion-request', authenticate, postDeletionRequest);
 
 export default router;

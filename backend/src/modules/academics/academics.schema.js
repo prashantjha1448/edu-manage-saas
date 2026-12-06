@@ -101,3 +101,116 @@ export const eventsQuerySchema = z.object({
   from: dateString.optional(),
   to: dateString.optional(),
 });
+
+export const classSubjectsQuerySchema = z.object({
+  academicYearId: z.coerce.number().int().positive().optional(),
+  classId: z.coerce.number().int().positive().optional(),
+  mine: z.enum(['true', 'false']).optional(),
+});
+
+export const examsQuerySchema = z.object({
+  academicYearId: z.coerce.number().int().positive().optional(),
+});
+
+export const homeworkParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  homeworkId: z.coerce.number().int().positive(),
+});
+
+export const homeworkGradeParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  homeworkId: z.coerce.number().int().positive(),
+  submissionId: z.coerce.number().int().positive(),
+});
+
+export const submitHomeworkSchema = z
+  .object({
+    studentId: z.coerce.number().int().positive().optional(),
+    submissionText: z.string().trim().max(2000).optional(),
+    attachmentUrl: z.string().url().optional(),
+    attachmentPublicId: z.string().trim().max(255).optional(),
+  })
+  .refine((d) => Boolean((d.submissionText && d.submissionText.trim()) || d.attachmentUrl), {
+    message: 'Either submissionText or attachmentUrl is required',
+  });
+
+export const gradeHomeworkSchema = z.object({
+  marksObtained: z.number().min(0).nullable().optional(),
+  teacherFeedback: z.string().trim().max(500).optional(),
+  status: z.enum(['graded', 'resubmit_requested']).default('graded'),
+});
+
+export const classTestsQuerySchema = z.object({
+  classId: z.coerce.number().int().positive().optional(),
+  sectionId: z.coerce.number().int().positive().optional(),
+  studentId: z.coerce.number().int().positive().optional(),
+});
+
+export const createClassTestSchema = z.object({
+  academicYearId: z.number().int().positive(),
+  classId: z.number().int().positive(),
+  sectionId: z.number().int().positive().nullable().optional(),
+  subjectId: z.number().int().positive(),
+  title: z.string().trim().min(2).max(150),
+  topic: z.string().trim().max(200).optional(),
+  testDate: dateString,
+  maxMarks: z.number().positive(),
+  isPublished: z.boolean().default(true),
+});
+
+export const classTestParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  testId: z.coerce.number().int().positive(),
+});
+
+export const classTestBulkScoresSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        studentId: z.number().int().positive(),
+        marksObtained: z.number().min(0).nullable().optional(),
+        isAbsent: z.boolean().default(false),
+        remarks: z.string().trim().max(255).optional(),
+      })
+    )
+    .min(1),
+});
+
+export const projectsQuerySchema = z.object({
+  classId: z.coerce.number().int().positive().optional(),
+  sectionId: z.coerce.number().int().positive().optional(),
+  studentId: z.coerce.number().int().positive().optional(),
+});
+
+export const createProjectSchema = z.object({
+  academicYearId: z.number().int().positive(),
+  classId: z.number().int().positive(),
+  sectionId: z.number().int().positive().nullable().optional(),
+  subjectId: z.number().int().positive().nullable().optional(),
+  title: z.string().trim().min(2).max(150),
+  description: z.string().trim().min(3),
+  assignmentMode: z.enum(['individual', 'group']).default('individual'),
+  startDate: dateString.optional(),
+  dueDate: dateString,
+  maxMarks: z.number().positive().nullable().optional(),
+});
+
+export const projectParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  projectId: z.coerce.number().int().positive(),
+});
+
+export const submitProjectSchema = z
+  .object({
+    studentId: z.coerce.number().int().positive().optional(),
+    submissionText: z.string().trim().max(2000).optional(),
+    externalUrl: z.string().url().optional(),
+  })
+  .refine((d) => Boolean((d.submissionText && d.submissionText.trim()) || d.externalUrl), {
+    message: 'Either submissionText or externalUrl is required',
+  });
+
+export const studentPerfParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  studentId: z.coerce.number().int().positive(),
+});

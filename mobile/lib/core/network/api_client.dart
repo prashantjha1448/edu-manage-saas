@@ -56,6 +56,7 @@ class ApiClient {
     RequestInterceptorHandler handler,
   ) async {
     final isAuthPublic = options.path.endsWith('/auth/mobile/login') ||
+        options.path.endsWith('/auth/mobile/verify-2fa') ||
         options.path.endsWith('/auth/refresh');
 
     if (!isAuthPublic) {
@@ -87,7 +88,8 @@ class ApiClient {
     final req = err.requestOptions;
     final status = err.response?.statusCode;
     final isRefreshOrLogin = req.path.endsWith('/auth/refresh') ||
-        req.path.endsWith('/auth/mobile/login');
+        req.path.endsWith('/auth/mobile/login') ||
+        req.path.endsWith('/auth/mobile/verify-2fa');
 
     if (status == 401 && !isRefreshOrLogin && req.extra['retried'] != true) {
       final refreshed = await _refreshAccessTokenSingleFlight();

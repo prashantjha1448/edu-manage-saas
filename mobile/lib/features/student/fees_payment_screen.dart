@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/state/auth_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_ui_kit.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../../data/school_repository.dart';
 
 class FeesPaymentScreen extends ConsumerStatefulWidget {
-  const FeesPaymentScreen({super.key});
+  const FeesPaymentScreen({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<FeesPaymentScreen> createState() => _FeesPaymentScreenState();
@@ -173,83 +176,124 @@ class _FeesPaymentScreenState extends ConsumerState<FeesPaymentScreen> {
             .toList() ??
         const [];
 
-    return SecureScreenGuard(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('School Fees & Receipts')),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(child: Text(_error!))
-                : RefreshIndicator(
-                    onRefresh: _loadLedger,
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
+    final content = _loading
+        ? const SkeletonListView(itemCount: 4)
+        : _error != null
+            ? ErrorRetryView(message: _error!, onRetry: _loadLedger)
+            : RefreshIndicator(
+                onRefresh: _loadLedger,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [AppColors.primary, AppColors.primaryDark],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Total Outstanding Balance',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            formatInrPaise(totalDue),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Verified directly via Razorpay. Card numbers and CVVs are never stored by this app.',
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const AppSectionHeader(title: 'Fee Invoices'),
+                    const SizedBox(height: 8),
+                    if (invoices.isEmpty)
+                      const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(18),
+                          child: Text('No fee invoices assigned yet.'),
+                        ),
+                      )
+                    else
+                      for (final inv in invoices) ...[
                         Card(
-                          color: const Color(0xFFEFF6FF),
                           child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
                               children: [
-                                Text(
-                                  'Total Outstanding Balance',
-                                  style: Theme.of(context).textTheme.bodyMedium,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${inv['fee_name'] ?? 'School Fee'} (${inv['period_label'] ?? ''})',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Due: ${inv['due_date'] ?? '-'} • ${formatInrPaise((inv['base_amount_paise'] as num?) ?? 0)}',
+                                        style: const TextStyle(
+                                            fontSize: 12,
+                                            color: AppColors.muted),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      StatusBadge(
+                                        status:
+                                            (inv['status'] ?? 'pending')
+                                                .toString(),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  formatInrPaise(totalDue),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(fontWeight: FontWeight.bold),
-                                ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  'School tuition & bus fees are real-world educational services '
-                                  'processed directly via Razorpay and verified server-side. '
-                                  'Card numbers and CVVs are never stored by this app.',
-                                  style: TextStyle(fontSize: 12),
-                                ),
+                                const SizedBox(width: 10),
+                                if (inv['status'] != 'paid')
+                                  FilledButton(
+                                    onPressed: _processing
+                                        ? null
+                                        : () => _startRazorpayPayment(inv),
+                                    child: const Text('Pay'),
+                                  ),
                               ],
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        if (invoices.isEmpty)
-                          const Card(
-                            child: Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Text('No fee invoices assigned yet.'),
-                            ),
-                          )
-                        else
-                          for (final inv in invoices)
-                            Card(
-                              child: ListTile(
-                                title: Text(
-                                  '${inv['fee_name'] ?? 'School Fee'} (${inv['period_label'] ?? ''})',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  'Due: ${inv['due_date'] ?? '-'} • Status: ${inv['status'] ?? ''}',
-                                ),
-                                trailing: inv['status'] == 'paid'
-                                    ? const Chip(label: Text('Paid'))
-                                    : FilledButton(
-                                        onPressed: _processing
-                                            ? null
-                                            : () => _startRazorpayPayment(inv),
-                                        child: const Text('Pay'),
-                                      ),
-                              ),
-                            ),
+                        const SizedBox(height: 10),
                       ],
-                    ),
-                  ),
-      ),
+                  ],
+                ),
+              );
+
+    return SecureScreenGuard(
+      child: widget.embedded
+          ? content
+          : Scaffold(
+              appBar: AppBar(title: const Text('School Fees & Receipts')),
+              body: content,
+            ),
     );
   }
 }

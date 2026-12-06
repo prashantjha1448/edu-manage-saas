@@ -67,3 +67,11 @@ export const confirmPasswordResetSchema = z.object({
     .regex(/^\d{6}$/, 'TOTP code must be 6 digits')
     .optional(),
 });
+
+export const deletionRequestSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+  confirmationText: z
+    .string()
+    .trim()
+    .refine((v) => v.toUpperCase() === 'DELETE', 'Type DELETE to confirm'),
+});

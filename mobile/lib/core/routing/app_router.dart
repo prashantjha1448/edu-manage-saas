@@ -9,15 +9,20 @@ import '../../features/compliance/terms_screen.dart';
 import '../../features/driver/driver_dashboard.dart';
 import '../../features/guard/guard_dashboard.dart';
 import '../../features/parent/parent_dashboard.dart';
+import '../../features/shared/academics_hub_screen.dart';
+import '../../features/shared/announcements_screen.dart';
 import '../../features/shared/calendar_holidays_screen.dart';
 import '../../features/shared/feed_notifications_screen.dart';
 import '../../features/shared/leaves_screen.dart';
 import '../../features/shared/profile_settings_screen.dart';
 import '../../features/shared/salary_slips_screen.dart';
 import '../../features/student/attendance_history_screen.dart';
+import '../../features/student/class_tests_screen.dart';
 import '../../features/student/exam_results_screen.dart';
 import '../../features/student/fees_payment_screen.dart';
+import '../../features/student/projects_screen.dart';
 import '../../features/student/student_dashboard.dart';
+import '../../features/student/subjects_screen.dart';
 import '../../features/student/timetable_screen.dart';
 import '../../features/student/transport_info_screen.dart';
 import '../../features/teacher/attendance_mark_screen.dart';
@@ -143,6 +148,26 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/academics/timetable',
         builder: (_, _) => const TimetableScreen(),
+      ),
+      GoRoute(
+        path: '/academics/hub',
+        builder: (_, _) => const AcademicsHubScreen(),
+      ),
+      GoRoute(
+        path: '/academics/subjects',
+        builder: (_, _) => const SubjectsScreen(),
+      ),
+      GoRoute(
+        path: '/academics/class-tests',
+        builder: (_, _) => const ClassTestsScreen(),
+      ),
+      GoRoute(
+        path: '/academics/projects',
+        builder: (_, _) => const ProjectsScreen(),
+      ),
+      GoRoute(
+        path: '/shared/announcements',
+        builder: (_, _) => const AnnouncementsScreen(),
       ),
       GoRoute(
         path: '/student/attendance',

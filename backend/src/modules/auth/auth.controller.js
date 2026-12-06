@@ -3,6 +3,7 @@ import {
   adminEmailOtpSchema,
   adminVerify2faSchema,
   confirmPasswordResetSchema,
+  deletionRequestSchema,
   loginSchema,
   mobileVerify2faSchema,
   requestPasswordResetSchema,
@@ -208,4 +209,31 @@ export const postPasswordResetConfirm = async (req, res) => {
     ipAddress: req.ip,
   });
   res.status(200).json({ success: true, data });
+};
+
+export const postDeletionRequest = async (req, res) => {
+  const payload = deletionRequestSchema.parse(req.body);
+  const { recordAuditLog } = await import('../audit/audit.repository.js');
+  const referenceCode = `DEL-${req.user.id}-${Date.now().toString(36).toUpperCase()}`;
+  await recordAuditLog({
+    schoolId: null,
+    actorUserId: req.user.id,
+    entityType: 'user',
+    entityId: req.user.id,
+    action: 'user.account_deletion_requested',
+    metadata: {
+      referenceCode,
+      reason: payload.reason || null,
+    },
+    ipAddress: req.ip,
+  });
+  res.status(201).json({
+    success: true,
+    data: {
+      requested: true,
+      referenceCode,
+      status: 'pending_verification',
+      message: 'Account deletion request logged and queued for school verification.',
+    },
+  });
 };

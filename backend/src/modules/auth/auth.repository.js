@@ -143,9 +143,11 @@ export const findUserContexts = async (userId, db = pool) => {
   const queries = [
     [
       `SELECT t.id AS context_id, t.school_id, s.code AS school_code, s.name AS school_name,
+              ss.logo_url AS school_logo_url,
               t.employee_code, t.qualification, t.specialization
        FROM teachers t
        JOIN schools s ON s.id = t.school_id
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
        JOIN user_school_roles usr
          ON usr.user_id = t.user_id AND usr.school_id = t.school_id AND usr.role = 'teacher'
        WHERE t.user_id = $1 AND t.status = 'active' AND usr.is_active = TRUE
@@ -154,20 +156,37 @@ export const findUserContexts = async (userId, db = pool) => {
     ],
     [
       `SELECT st.id AS context_id, st.school_id, s.code AS school_code, s.name AS school_name,
-              st.scholar_number, st.full_name
+              ss.logo_url AS school_logo_url,
+              st.scholar_number, st.full_name,
+              enr.academic_year_id, enr.class_id, enr.section_id,
+              enr.class_name, enr.section_name, enr.roll_number
        FROM students st
        JOIN schools s ON s.id = st.school_id
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
        JOIN user_school_roles usr
          ON usr.user_id = st.user_id AND usr.school_id = st.school_id AND usr.role = 'student'
+       LEFT JOIN LATERAL (
+         SELECT en.academic_year_id, en.class_id, en.section_id,
+                c.name AS class_name, sec.name AS section_name, en.roll_number
+         FROM enrollments en
+         LEFT JOIN academic_years ay ON ay.id = en.academic_year_id
+         LEFT JOIN classes c ON c.id = en.class_id
+         LEFT JOIN sections sec ON sec.id = en.section_id
+         WHERE en.student_id = st.id AND en.status = 'active'
+         ORDER BY COALESCE(ay.is_current, FALSE) DESC, en.id DESC
+         LIMIT 1
+       ) enr ON TRUE
        WHERE st.user_id = $1 AND st.status = 'active' AND usr.is_active = TRUE
        ORDER BY st.school_id, st.id`,
       [userId],
     ],
     [
       `SELECT sf.id AS context_id, sf.school_id, s.code AS school_code, s.name AS school_name,
+              ss.logo_url AS school_logo_url,
               sf.staff_type, sf.employee_code, sf.full_name
        FROM staff sf
        JOIN schools s ON s.id = sf.school_id
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
        JOIN user_school_roles usr
          ON usr.user_id = sf.user_id AND usr.school_id = sf.school_id AND usr.role = sf.staff_type
        WHERE sf.user_id = $1
@@ -181,14 +200,29 @@ export const findUserContexts = async (userId, db = pool) => {
     [
       `SELECT p.id AS parent_id, st.id AS context_id, st.id AS student_id,
               st.school_id, s.code AS school_code, s.name AS school_name,
+              ss.logo_url AS school_logo_url,
               st.scholar_number, st.full_name, psr.relationship,
-              psr.is_primary_contact, psr.can_pickup
+              psr.is_primary_contact, psr.can_pickup,
+              enr.academic_year_id, enr.class_id, enr.section_id,
+              enr.class_name, enr.section_name, enr.roll_number
        FROM parents p
        JOIN parent_student_relationships psr ON psr.parent_id = p.id
        JOIN students st ON st.id = psr.student_id
        JOIN schools s ON s.id = st.school_id
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
        JOIN user_school_roles usr
          ON usr.user_id = p.user_id AND usr.school_id = st.school_id AND usr.role = 'parent'
+       LEFT JOIN LATERAL (
+         SELECT en.academic_year_id, en.class_id, en.section_id,
+                c.name AS class_name, sec.name AS section_name, en.roll_number
+         FROM enrollments en
+         LEFT JOIN academic_years ay ON ay.id = en.academic_year_id
+         LEFT JOIN classes c ON c.id = en.class_id
+         LEFT JOIN sections sec ON sec.id = en.section_id
+         WHERE en.student_id = st.id AND en.status = 'active'
+         ORDER BY COALESCE(ay.is_current, FALSE) DESC, en.id DESC
+         LIMIT 1
+       ) enr ON TRUE
        WHERE p.user_id = $1 AND st.status = 'active' AND usr.is_active = TRUE
        ORDER BY st.school_id, st.id`,
       [userId],

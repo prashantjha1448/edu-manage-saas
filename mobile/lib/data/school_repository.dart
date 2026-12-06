@@ -171,6 +171,95 @@ class SchoolRepository {
     return _asMap(res['data']);
   }
 
+  Future<List<Map<String, dynamic>>> fetchSchoolExams(
+    int schoolId, {
+    int? academicYearId,
+  }) async {
+    final res = await _api.get(
+      '/schools/$schoolId/academics/exams',
+      queryParameters: {
+        'academicYearId': ?academicYearId,
+      },
+    );
+    return _asMapList(res['data']);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchClassSubjects(
+    int schoolId, {
+    int? academicYearId,
+    int? classId,
+    bool mine = false,
+  }) async {
+    final res = await _api.get(
+      '/schools/$schoolId/academics/class-subjects',
+      queryParameters: {
+        'academicYearId': ?academicYearId,
+        'classId': ?classId,
+        if (mine) 'mine': 'true',
+      },
+    );
+    return _asMapList(res['data']);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchTeacherTimetable(int schoolId) async {
+    final res = await _api.get('/schools/$schoolId/academics/timetables/me');
+    return _asMapList(res['data']);
+  }
+
+  Future<List<Map<String, dynamic>>> fetchHomeworkSubmissions({
+    required int schoolId,
+    required int homeworkId,
+    int? studentId,
+  }) async {
+    final res = await _api.get(
+      '/schools/$schoolId/academics/homework/$homeworkId/submissions',
+      queryParameters: {
+        'studentId': ?studentId,
+      },
+    );
+    return _asMapList(res['data']);
+  }
+
+  Future<Map<String, dynamic>> submitHomework({
+    required int schoolId,
+    required int homeworkId,
+    required int studentId,
+    String? submissionText,
+    String? attachmentUrl,
+  }) async {
+    final res = await _api.post(
+      '/schools/$schoolId/academics/homework/$homeworkId/submissions',
+      data: {
+        'studentId': studentId,
+        if (submissionText != null && submissionText.trim().isNotEmpty)
+          'submissionText': submissionText.trim(),
+        if (attachmentUrl != null && attachmentUrl.trim().isNotEmpty)
+          'attachmentUrl': attachmentUrl.trim(),
+      },
+    );
+    return _asMap(res['data']);
+  }
+
+  Future<Map<String, dynamic>> gradeHomeworkSubmission({
+    required int schoolId,
+    required int homeworkId,
+    required int submissionId,
+    double? marksObtained,
+    String? teacherFeedback,
+    String status = 'graded',
+  }) async {
+    final res = await _api.patch(
+      '/schools/$schoolId/academics/homework/$homeworkId/submissions/$submissionId/grade',
+      data: {
+        'marksObtained': ?marksObtained,
+        if (teacherFeedback != null && teacherFeedback.trim().isNotEmpty)
+          'teacherFeedback': teacherFeedback.trim(),
+        'status': status,
+      },
+    );
+    return _asMap(res['data']);
+  }
+
   Future<List<Map<String, dynamic>>> fetchCalendarEvents({
     required int schoolId,
     String? fromDate,
@@ -301,6 +390,11 @@ class SchoolRepository {
     return _asMapList(res['data']);
   }
 
+  Future<List<Map<String, dynamic>>> fetchSchoolAnnouncements(int schoolId) async {
+    final res = await _api.get('/schools/$schoolId/notifications/announcements');
+    return _asMapList(res['data']);
+  }
+
   Future<Map<String, dynamic>> toggleFeedPostLike({
     required int schoolId,
     required String postId,
@@ -389,9 +483,18 @@ class SchoolRepository {
     );
   }
 
-  // Stage-2 Canonical Endpoints (SQL schemas 019-027 ready; backend routes may return 404 until deployed)
-  Future<List<Map<String, dynamic>>> fetchLeaves(int schoolId) async {
-    final res = await _api.get('/schools/$schoolId/leaves');
+  Future<List<Map<String, dynamic>>> fetchLeaves(
+    int schoolId, {
+    int? studentId,
+    String? scope,
+  }) async {
+    final res = await _api.get(
+      '/schools/$schoolId/leaves',
+      queryParameters: {
+        'studentId': ?studentId,
+        'scope': ?scope,
+      },
+    );
     return _asMapList(res['data']);
   }
 
@@ -401,6 +504,7 @@ class SchoolRepository {
     required String startDate,
     required String endDate,
     required String reason,
+    int? studentId,
   }) async {
     final res = await _api.post(
       '/schools/$schoolId/leaves',
@@ -409,6 +513,24 @@ class SchoolRepository {
         'startDate': startDate,
         'endDate': endDate,
         'reason': reason,
+        'studentId': ?studentId,
+      },
+    );
+    return _asMap(res['data']);
+  }
+
+  Future<Map<String, dynamic>> updateLeaveStatus({
+    required int schoolId,
+    required int leaveId,
+    required String status,
+    String? reviewNote,
+  }) async {
+    final res = await _api.patch(
+      '/schools/$schoolId/leaves/$leaveId',
+      data: {
+        'status': status,
+        if (reviewNote != null && reviewNote.trim().isNotEmpty)
+          'reviewNote': reviewNote.trim(),
       },
     );
     return _asMap(res['data']);
@@ -429,23 +551,109 @@ class SchoolRepository {
   Future<List<Map<String, dynamic>>> fetchClassTests({
     required int schoolId,
     int? classId,
+    int? sectionId,
+    int? studentId,
   }) async {
     final res = await _api.get(
       '/schools/$schoolId/academics/class-tests',
-      queryParameters: {'classId': ?classId},
+      queryParameters: {
+        'classId': ?classId,
+        'sectionId': ?sectionId,
+        'studentId': ?studentId,
+      },
     );
     return _asMapList(res['data']);
+  }
+
+  Future<Map<String, dynamic>> createClassTest({
+    required int schoolId,
+    required int academicYearId,
+    required int classId,
+    int? sectionId,
+    required int subjectId,
+    required String title,
+    String? topic,
+    required String testDate,
+    required double maxMarks,
+  }) async {
+    final res = await _api.post(
+      '/schools/$schoolId/academics/class-tests',
+      data: {
+        'academicYearId': academicYearId,
+        'classId': classId,
+        'sectionId': ?sectionId,
+        'subjectId': subjectId,
+        'title': title,
+        if (topic != null && topic.trim().isNotEmpty) 'topic': topic.trim(),
+        'testDate': testDate,
+        'maxMarks': maxMarks,
+      },
+    );
+    return _asMap(res['data']);
   }
 
   Future<List<Map<String, dynamic>>> fetchProjects({
     required int schoolId,
     int? classId,
+    int? sectionId,
+    int? studentId,
   }) async {
     final res = await _api.get(
       '/schools/$schoolId/academics/projects',
-      queryParameters: {'classId': ?classId},
+      queryParameters: {
+        'classId': ?classId,
+        'sectionId': ?sectionId,
+        'studentId': ?studentId,
+      },
     );
     return _asMapList(res['data']);
+  }
+
+  Future<Map<String, dynamic>> createProject({
+    required int schoolId,
+    required int academicYearId,
+    required int classId,
+    int? sectionId,
+    int? subjectId,
+    required String title,
+    required String description,
+    required String dueDate,
+    double? maxMarks,
+  }) async {
+    final res = await _api.post(
+      '/schools/$schoolId/academics/projects',
+      data: {
+        'academicYearId': academicYearId,
+        'classId': classId,
+        'sectionId': ?sectionId,
+        'subjectId': ?subjectId,
+        'title': title,
+        'description': description,
+        'dueDate': dueDate,
+        'maxMarks': ?maxMarks,
+      },
+    );
+    return _asMap(res['data']);
+  }
+
+  Future<Map<String, dynamic>> submitProject({
+    required int schoolId,
+    required int projectId,
+    required int studentId,
+    String? submissionText,
+    String? externalUrl,
+  }) async {
+    final res = await _api.post(
+      '/schools/$schoolId/academics/projects/$projectId/submit',
+      data: {
+        'studentId': studentId,
+        if (submissionText != null && submissionText.trim().isNotEmpty)
+          'submissionText': submissionText.trim(),
+        if (externalUrl != null && externalUrl.trim().isNotEmpty)
+          'externalUrl': externalUrl.trim(),
+      },
+    );
+    return _asMap(res['data']);
   }
 
   Future<Map<String, dynamic>> fetchStudentPerformance({

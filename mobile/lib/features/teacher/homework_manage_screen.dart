@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../core/models/user_models.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/state/auth_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/app_ui_kit.dart';
 import '../../data/school_repository.dart';
 
 class HomeworkManageScreen extends ConsumerStatefulWidget {
@@ -46,11 +48,13 @@ class _HomeworkManageScreenState extends ConsumerState<HomeworkManageScreen> {
           years.firstOrNull;
 
       if (!mounted) return;
+      final preferredClassId = active.resolvedClassId ??
+          (classes.isNotEmpty ? (classes.first['id'] as num).toInt() : null);
       setState(() {
         _academicYearId = (currentYear?['id'] as num?)?.toInt();
         _classes = classes;
         _subjects = subjects;
-        _classId = classes.isNotEmpty ? (classes.first['id'] as num).toInt() : null;
+        _classId = preferredClassId;
       });
       if (_classId != null) await _loadHomework();
     } on ApiException catch (e) {
@@ -184,10 +188,71 @@ class _HomeworkManageScreenState extends ConsumerState<HomeworkManageScreen> {
     if (created == true) await _loadHomework();
   }
 
+  Future<void> _openSubmitHomeworkSheet(Map<String, dynamic> hw) async {
+    final active = ref.read(authControllerProvider).value?.activeContext;
+    final studentId = active?.targetStudentId;
+    if (active == null || studentId == null) return;
+
+    final noteCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final submitted = await showAppBottomSheet<bool>(
+      context: context,
+      title: 'Submit Homework',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            (hw['title'] ?? 'Homework').toString(),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: noteCtrl,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Answer / Submission Note',
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: urlCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Attachment URL (optional)',
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () async {
+              if (noteCtrl.text.trim().isEmpty && urlCtrl.text.trim().isEmpty) {
+                return;
+              }
+              await ref.read(schoolRepositoryProvider).submitHomework(
+                    schoolId: active.schoolId,
+                    homeworkId: (hw['id'] as num).toInt(),
+                    studentId: studentId,
+                    submissionText: noteCtrl.text.trim(),
+                    attachmentUrl: urlCtrl.text.trim(),
+                  );
+              if (mounted) Navigator.of(context).pop(true);
+            },
+            child: const Text('Submit Homework'),
+          ),
+        ],
+      ),
+    );
+    if (submitted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Homework submitted.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = ref.watch(authControllerProvider).value?.activeContext;
     final canCreate = active?.type == ContextType.teacher;
+    final canSubmit = active?.targetStudentId != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -205,7 +270,7 @@ class _HomeworkManageScreenState extends ConsumerState<HomeworkManageScreen> {
         children: [
           if (_classes.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
               child: DropdownButtonFormField<int>(
                 initialValue: _classId,
                 decoration: const InputDecoration(labelText: 'Class'),
@@ -227,37 +292,78 @@ class _HomeworkManageScreenState extends ConsumerState<HomeworkManageScreen> {
             ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const SkeletonListView(itemCount: 4)
                 : _error != null
-                    ? Center(child: Text(_error!))
+                    ? ErrorRetryView(message: _error!, onRetry: _loadHomework)
                     : RefreshIndicator(
                         onRefresh: _loadHomework,
                         child: _homework.isEmpty
-                            ? ListView(
-                                children: const [
-                                  SizedBox(height: 120),
-                                  Center(
-                                    child: Text('No homework posted for this class.'),
-                                  ),
-                                ],
+                            ? const EmptyStateView(
+                                icon: Icons.assignment_outlined,
+                                title: 'No Homework Posted',
+                                message:
+                                    'No homework assignments are listed for this class yet.',
                               )
-                            : ListView.builder(
-                                padding: const EdgeInsets.all(14),
+                            : ListView.separated(
+                                padding: const EdgeInsets.all(16),
                                 itemCount: _homework.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 10),
                                 itemBuilder: (ctx, i) {
                                   final hw = _homework[i];
                                   return Card(
-                                    child: ListTile(
-                                      title: Text(
-                                        (hw['title'] as String?) ?? 'Homework',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  (hw['title'] as String?) ??
+                                                      'Homework',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 15,
+                                                  ),
+                                                ),
+                                              ),
+                                              StatusBadge(
+                                                status:
+                                                    (hw['subject_name'] ?? 'Task')
+                                                        .toString(),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'Due: ${hw['due_date'] ?? '-'} • ${hw['teacher_name'] ?? 'Teacher'}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.muted,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            (hw['description'] ?? '').toString(),
+                                            style:
+                                                const TextStyle(fontSize: 13),
+                                          ),
+                                          if (canSubmit) ...[
+                                            const SizedBox(height: 10),
+                                            OutlinedButton.icon(
+                                              onPressed: () =>
+                                                  _openSubmitHomeworkSheet(hw),
+                                              icon: const Icon(
+                                                  Icons.upload_file,
+                                                  size: 16),
+                                              label: const Text('Submit Work'),
+                                            ),
+                                          ],
+                                        ],
                                       ),
-                                      subtitle: Text(
-                                        '${hw['description'] ?? ''}\nDue: ${hw['due_date'] ?? '-'}',
-                                      ),
-                                      isThreeLine: true,
                                     ),
                                   );
                                 },

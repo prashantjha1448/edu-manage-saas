@@ -7,23 +7,39 @@ import {
 import { assertCanAccessStudent } from '../students/students.service.js';
 import {
   assignClassSubjectTx,
+  bulkUpsertClassTestScoresTx,
   bulkUpsertMarksTx,
+  createClassTestRecord,
   createExam,
   createHomework,
+  createProjectRecord,
   createSchoolEvent,
   createTimetableSlotTx,
+  findClassSubjects,
+  findClassTestsWithScores,
   findExamAndStudentMarks,
   findHomeworkForClass,
+  findHomeworkSubmissionsList,
+  findProjectsWithStudentSubmission,
   findSchoolEvents,
+  findSchoolExams,
   findSectionTimetable,
+  findStudentPerformanceSummary,
   findTeacherIdByUserAndSchool,
+  findTeacherTimetableSlots,
+  gradeHomeworkSubmissionById,
   publishExamById,
+  upsertHomeworkSubmission,
+  upsertProjectSubmission,
 } from './academics.repository.js';
 
 const defaultDeps = {
   assignClassSubjectTx,
   createTimetableSlotTx,
   findSectionTimetable,
+  findTeacherTimetableSlots,
+  findClassSubjects,
+  findSchoolExams,
   createExam,
   publishExamById,
   bulkUpsertMarksTx,
@@ -31,6 +47,16 @@ const defaultDeps = {
   findTeacherIdByUserAndSchool,
   createHomework,
   findHomeworkForClass,
+  findHomeworkSubmissionsList,
+  upsertHomeworkSubmission,
+  gradeHomeworkSubmissionById,
+  findClassTestsWithScores,
+  createClassTestRecord,
+  bulkUpsertClassTestScoresTx,
+  findProjectsWithStudentSubmission,
+  createProjectRecord,
+  upsertProjectSubmission,
+  findStudentPerformanceSummary,
   createSchoolEvent,
   findSchoolEvents,
   findStudentWithActiveEnrollment,
@@ -231,3 +257,183 @@ export const addSchoolEvent = async (params, deps = defaultDeps) => {
 
 export const listSchoolEvents = async (params, deps = defaultDeps) =>
   deps.findSchoolEvents(params);
+
+const verifyStudentScopeAccess = async ({ schoolId, studentId, actorUserId, actorRoles }, deps) => {
+  if (!studentId) return null;
+  const student = await deps.findStudentWithActiveEnrollment(studentId, schoolId);
+  if (!student) throw new ApiError(404, 'Student not found in this school');
+  const isStaff = actorRoles.some((r) => ['admin', 'teacher'].includes(r));
+  const isSelf = student.user_id !== null && student.user_id === actorUserId;
+  if (!isSelf && !isStaff) {
+    await assertCanAccessStudent(
+      { userId: actorUserId, schoolRoles: actorRoles, studentId },
+      { isUserParentOfStudent: deps.isUserParentOfStudent }
+    );
+  }
+  return student;
+};
+
+export const listClassSubjects = async (
+  { schoolId, academicYearId = null, classId = null, mine = false, actorUserId, actorRoles },
+  deps = defaultDeps
+) => {
+  let teacherId = null;
+  if (mine && actorRoles.includes('teacher')) {
+    teacherId = await deps.findTeacherIdByUserAndSchool(actorUserId, schoolId);
+    if (!teacherId) return [];
+  }
+  return deps.findClassSubjects({ schoolId, academicYearId, classId, teacherId });
+};
+
+export const getTeacherOwnTimetable = async ({ schoolId, actorUserId }, deps = defaultDeps) => {
+  const teacherId = await deps.findTeacherIdByUserAndSchool(actorUserId, schoolId);
+  if (!teacherId) return [];
+  return deps.findTeacherTimetableSlots({ schoolId, teacherId });
+};
+
+export const listSchoolExams = async ({ schoolId, academicYearId = null }, deps = defaultDeps) =>
+  deps.findSchoolExams({ schoolId, academicYearId });
+
+export const getHomeworkSubmissions = async (
+  { schoolId, homeworkId, studentId = null, actorUserId, actorRoles },
+  deps = defaultDeps
+) => {
+  const isStaff = actorRoles.some((r) => ['admin', 'teacher'].includes(r));
+  if (!isStaff && !studentId) {
+    throw new ApiError(400, 'studentId is required');
+  }
+  if (studentId) {
+    await verifyStudentScopeAccess({ schoolId, studentId, actorUserId, actorRoles }, deps);
+  }
+  return deps.findHomeworkSubmissionsList({ schoolId, homeworkId, studentId });
+};
+
+export const submitHomeworkWork = async (
+  {
+    schoolId,
+    homeworkId,
+    studentId,
+    actorUserId,
+    actorRoles,
+    submissionText,
+    attachmentUrl,
+    attachmentPublicId,
+  },
+  deps = defaultDeps
+) => {
+  const targetStudentId = studentId;
+  if (!targetStudentId) {
+    throw new ApiError(400, 'studentId is required');
+  }
+  await verifyStudentScopeAccess({ schoolId, studentId: targetStudentId, actorUserId, actorRoles }, deps);
+  return deps.upsertHomeworkSubmission({
+    schoolId,
+    homeworkId,
+    studentId: targetStudentId,
+    submittedByUserId: actorUserId,
+    submissionText,
+    attachmentUrl,
+    attachmentPublicId,
+  });
+};
+
+export const reviewHomeworkSubmission = async (
+  { schoolId, homeworkId, submissionId, marksObtained, teacherFeedback, status, actorUserId },
+  deps = defaultDeps
+) => {
+  const updated = await deps.gradeHomeworkSubmissionById({
+    schoolId,
+    homeworkId,
+    submissionId,
+    marksObtained,
+    teacherFeedback,
+    status,
+    gradedBy: actorUserId,
+  });
+  if (!updated) throw new ApiError(404, 'Homework submission not found');
+  return updated;
+};
+
+export const listClassTests = async (
+  { schoolId, classId = null, sectionId = null, studentId = null, actorUserId, actorRoles },
+  deps = defaultDeps
+) => {
+  const isStaff = actorRoles.some((r) => ['admin', 'teacher'].includes(r));
+  if (studentId) {
+    await verifyStudentScopeAccess({ schoolId, studentId, actorUserId, actorRoles }, deps);
+  }
+  return deps.findClassTestsWithScores({
+    schoolId,
+    classId,
+    sectionId,
+    studentId,
+    includeUnpublished: isStaff,
+  });
+};
+
+export const addClassTest = async (
+  { schoolId, actorUserId, actorRoles, ...body },
+  deps = defaultDeps
+) => {
+  let teacherId = body.teacherId;
+  if (!teacherId && actorRoles.includes('teacher')) {
+    teacherId = await deps.findTeacherIdByUserAndSchool(actorUserId, schoolId);
+  }
+  if (!teacherId) throw new ApiError(400, 'Active teacher profile is required');
+  return deps.createClassTestRecord({ schoolId, teacherId, ...body });
+};
+
+export const submitClassTestScores = async (
+  { schoolId, testId, entries, actorUserId },
+  deps = defaultDeps
+) => {
+  const saved = await deps.bulkUpsertClassTestScoresTx({
+    schoolId,
+    testId,
+    entries,
+    gradedBy: actorUserId,
+  });
+  return { testId, count: saved.length, records: saved };
+};
+
+export const listProjects = async (
+  { schoolId, classId = null, sectionId = null, studentId = null, actorUserId, actorRoles },
+  deps = defaultDeps
+) => {
+  if (studentId) {
+    await verifyStudentScopeAccess({ schoolId, studentId, actorUserId, actorRoles }, deps);
+  }
+  return deps.findProjectsWithStudentSubmission({ schoolId, classId, sectionId, studentId });
+};
+
+export const addProject = async ({ schoolId, actorUserId, actorRoles, ...body }, deps = defaultDeps) => {
+  let teacherId = body.teacherId;
+  if (!teacherId && actorRoles.includes('teacher')) {
+    teacherId = await deps.findTeacherIdByUserAndSchool(actorUserId, schoolId);
+  }
+  if (!teacherId) throw new ApiError(400, 'Active teacher profile is required');
+  return deps.createProjectRecord({ schoolId, teacherId, ...body });
+};
+
+export const submitProjectWork = async (
+  { schoolId, projectId, studentId, actorUserId, actorRoles, submissionText, externalUrl },
+  deps = defaultDeps
+) => {
+  await verifyStudentScopeAccess({ schoolId, studentId, actorUserId, actorRoles }, deps);
+  return deps.upsertProjectSubmission({
+    schoolId,
+    projectId,
+    studentId,
+    submittedByUserId: actorUserId,
+    submissionText,
+    externalUrl,
+  });
+};
+
+export const getStudentPerformance = async (
+  { schoolId, studentId, actorUserId, actorRoles },
+  deps = defaultDeps
+) => {
+  await verifyStudentScopeAccess({ schoolId, studentId, actorUserId, actorRoles }, deps);
+  return deps.findStudentPerformanceSummary({ schoolId, studentId });
+};

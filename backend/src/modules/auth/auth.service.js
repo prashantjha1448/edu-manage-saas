@@ -421,6 +421,7 @@ export const getMyContexts = async (
     schoolId: Number(row.school_id),
     schoolCode: row.school_code,
     schoolName: row.school_name,
+    schoolLogoUrl: row.school_logo_url ?? null,
     employeeCode: row.employee_code,
     qualification: row.qualification ?? null,
     specialization: row.specialization ?? null,
@@ -432,8 +433,15 @@ export const getMyContexts = async (
     schoolId: Number(row.school_id),
     schoolCode: row.school_code,
     schoolName: row.school_name,
+    schoolLogoUrl: row.school_logo_url ?? null,
     scholarNumber: row.scholar_number,
     fullName: row.full_name,
+    academicYearId: row.academic_year_id ? Number(row.academic_year_id) : null,
+    classId: row.class_id ? Number(row.class_id) : null,
+    sectionId: row.section_id ? Number(row.section_id) : null,
+    className: row.class_name ?? null,
+    sectionName: row.section_name ?? null,
+    rollNumber: row.roll_number ? Number(row.roll_number) : null,
   }));
 
   const guardProfiles = raw.staff
@@ -444,6 +452,7 @@ export const getMyContexts = async (
       schoolId: Number(row.school_id),
       schoolCode: row.school_code,
       schoolName: row.school_name,
+      schoolLogoUrl: row.school_logo_url ?? null,
       employeeCode: row.employee_code,
       fullName: row.full_name,
     }));
@@ -456,6 +465,7 @@ export const getMyContexts = async (
       schoolId: Number(row.school_id),
       schoolCode: row.school_code,
       schoolName: row.school_name,
+      schoolLogoUrl: row.school_logo_url ?? null,
       employeeCode: row.employee_code,
       fullName: row.full_name,
     }));
@@ -467,6 +477,7 @@ export const getMyContexts = async (
     schoolId: Number(row.school_id),
     schoolCode: row.school_code,
     schoolName: row.school_name,
+    schoolLogoUrl: row.school_logo_url ?? null,
     student: {
       id: Number(row.student_id),
       scholarNumber: row.scholar_number,
@@ -474,6 +485,12 @@ export const getMyContexts = async (
       relationship: row.relationship,
       isPrimaryContact: Boolean(row.is_primary_contact),
       canPickup: Boolean(row.can_pickup),
+      academicYearId: row.academic_year_id ? Number(row.academic_year_id) : null,
+      classId: row.class_id ? Number(row.class_id) : null,
+      sectionId: row.section_id ? Number(row.section_id) : null,
+      className: row.class_name ?? null,
+      sectionName: row.section_name ?? null,
+      rollNumber: row.roll_number ? Number(row.roll_number) : null,
     },
   }));
 
