@@ -25,6 +25,12 @@ ${faqLines}
 
 ## Public routes
 - Home: /
+- Features: /features
+- About: /about
+- Contact / Request a demo: /contact
+- Privacy policy: /privacy
+- Terms of use: /terms
+- Delete my account: /delete-account
 - Sitemap: /sitemap.xml
 - Robots: /robots.txt
 `;
