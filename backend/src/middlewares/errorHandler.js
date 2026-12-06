@@ -39,6 +39,15 @@ export const errorHandler = (err, req, res, _next) => {
   } else if (err.code === '23503') {
     statusCode = 400;
     message = 'Invalid reference: related record not found';
+  } else if (
+    err.code === 'ENOTFOUND' ||
+    err.code === 'EAI_AGAIN' ||
+    err.code === 'ETIMEDOUT' ||
+    err.code === 'ECONNRESET' ||
+    err.code === 'ECONNREFUSED'
+  ) {
+    statusCode = 503;
+    message = 'Database connection temporarily unavailable. Please check internet/DNS and retry.';
   } else if (err.code === '23502' || err.code === '22P02' || err.code === '23514') {
     statusCode = 400;
     message =
