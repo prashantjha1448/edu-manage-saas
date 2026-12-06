@@ -4,6 +4,7 @@ import {
   completeApplicationSchema,
   createApplicationSchema,
   createInquirySchema,
+  createPlanSchema,
   createPlatformSchoolSchema,
   createSchoolAdminSchema,
   createTicketSchema,
@@ -13,10 +14,12 @@ import {
   documentUploadSignatureSchema,
   globalSearchQuerySchema,
   inquiryParamSchema,
+  licenseLifecycleSchema,
   listErrorsQuerySchema,
   listInquiriesQuerySchema,
   listPurchasesQuerySchema,
   listTicketsQuerySchema,
+  planParamSchema,
   platformLoginSchema,
   platformVerify2faSchema,
   provisionInquirySchema,
@@ -24,6 +27,8 @@ import {
   registerPrivateDocumentSchema,
   reviewDocumentSchema,
   schoolCheckParamSchema,
+  schoolModuleOverrideSchema,
+  schoolModuleParamSchema,
   schoolParamSchema,
   supportViewQuerySchema,
   ticketParamSchema,
@@ -31,13 +36,16 @@ import {
   updateApplicationSchema,
   updateInquiryStatusSchema,
   updateLicenseStatusSchema,
+  updatePlanSchema,
   updatePlatformSchoolSchema,
   updateTicketSchema,
   updateVerificationCheckSchema,
   updateVerificationStatusSchema,
   upsertLicenseSchema,
+  upsertModuleSchema,
 } from './platform.schema.js';
 import {
+  applyLicenseLifecycleAction,
   assignOrUpdateSchoolLicense,
   assignSchoolAccountManager,
   completeVerifiedApplication,
@@ -45,16 +53,21 @@ import {
   createOnboardingApplication,
   createPrivateDocumentSignature,
   createSchoolForPlatform,
+  createSubscriptionPlan,
   createSupportTicket,
+  dispatchRenewalReminders,
   exportSchoolDataForPlatform,
   getOnboardingApplicationDetails,
   getPlatformAnalyticsOverview,
   getPrivateDocumentSignedUrl,
+  getRenewalRemindersOverview,
   getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
+  getSchoolLicenseHistory,
   getSchoolUsage,
   getSupportSchoolView,
-  listPlans,
+  listCentralModules,
+  listConfigurablePlans,
   listPlatformAdmins,
   listPlatformErrors,
   listPlatformNotifications,
@@ -67,12 +80,14 @@ import {
   logoutPlatformAdmin,
   markInquiryStatus,
   modifySupportTicket,
+  overrideSchoolModule,
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
   refreshPlatformSession,
   registerPrivateDocument,
   resolvePrivateDocumentDownload,
   reviewPrivateDocument,
+  saveCentralModule,
   searchPlatform,
   snapshotSchoolUsage,
   submitSchoolInquiry,
@@ -80,6 +95,7 @@ import {
   updateLicenseStatus,
   updateOnboardingApplication,
   updateSchoolProfileForPlatform,
+  updateSubscriptionPlan,
   updateVerificationCheck,
   uploadLocalPrivateDocument,
   verifyPlatformAdmin2fa,
@@ -213,7 +229,88 @@ export const provisionInquiry = async (req, res) => {
 };
 
 export const getPlans = async (_req, res) => {
-  const data = await listPlans();
+  const data = await listConfigurablePlans();
+  res.status(200).json({ success: true, data });
+};
+
+export const postPlan = async (req, res) => {
+  const body = createPlanSchema.parse(req.body);
+  const data = await createSubscriptionPlan({
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const patchPlan = async (req, res) => {
+  const { planId } = planParamSchema.parse(req.params);
+  const body = updatePlanSchema.parse(req.body);
+  const data = await updateSubscriptionPlan({
+    planId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getCentralModules = async (_req, res) => {
+  const data = await listCentralModules();
+  res.status(200).json({ success: true, data });
+};
+
+export const putCentralModule = async (req, res) => {
+  const body = upsertModuleSchema.parse(req.body);
+  const data = await saveCentralModule({
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const patchSchoolModuleOverride = async (req, res) => {
+  const { schoolId, moduleCode } = schoolModuleParamSchema.parse(req.params);
+  const body = schoolModuleOverrideSchema.parse(req.body);
+  const data = await overrideSchoolModule({
+    schoolId,
+    moduleCode,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postSchoolLicenseLifecycle = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = licenseLifecycleSchema.parse(req.body);
+  const data = await applyLicenseLifecycleAction({
+    schoolId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getLicenseHistory = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const data = await getSchoolLicenseHistory(schoolId);
+  res.status(200).json({ success: true, data });
+};
+
+export const getRenewalReminders = async (_req, res) => {
+  const data = await getRenewalRemindersOverview();
+  res.status(200).json({ success: true, data });
+};
+
+export const postDispatchRenewalReminders = async (req, res) => {
+  const data = await dispatchRenewalReminders({
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
   res.status(200).json({ success: true, data });
 };
 

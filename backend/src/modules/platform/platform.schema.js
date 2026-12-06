@@ -142,18 +142,27 @@ export const upsertLicenseSchema = z.object({
   startsAt: isoDateTime,
   endsAt: isoDateTime,
   graceEndsAt: isoDateTime.nullable().optional(),
-  status: z.enum(['active', 'grace', 'expired', 'locked', 'limited']).default('active'),
+  status: z
+    .enum(['pending', 'active', 'grace', 'limited', 'suspended', 'expired', 'locked'])
+    .default('active'),
   maxStudents: z.coerce.number().int().positive().max(200000).optional(),
+  maxTeachers: z.coerce.number().int().positive().max(50000).optional(),
+  maxAdmins: z.coerce.number().int().positive().max(200).optional(),
   maxStorageMb: z.coerce.number().int().positive().max(10000000).optional(),
+  billingCycle: z.enum(['monthly', 'quarterly', 'annual', 'custom']).optional(),
+  customPricePaise: z.coerce.number().int().min(0).max(1000000000).nullable().optional(),
+  paymentStatus: z.enum(['paid', 'pending', 'overdue', 'refunded']).optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
   statusReason: z.string().trim().max(500).nullable().optional(),
 });
 
 export const updateLicenseStatusSchema = z.object({
-  status: z.enum(['active', 'grace', 'expired', 'locked', 'limited']),
+  status: z.enum(['pending', 'active', 'grace', 'limited', 'suspended', 'expired', 'locked']),
   endsAt: isoDateTime.optional(),
   graceEndsAt: isoDateTime.nullable().optional(),
   maxStudents: z.coerce.number().int().positive().max(200000).optional(),
+  maxTeachers: z.coerce.number().int().positive().max(50000).optional(),
+  maxAdmins: z.coerce.number().int().positive().max(200).optional(),
   maxStorageMb: z.coerce.number().int().positive().max(10000000).optional(),
   statusReason: z.string().trim().max(500).nullable().optional(),
 });
@@ -553,4 +562,111 @@ export const completeApplicationSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/)
     .default('#0071e3'),
   reason: z.string().trim().min(3).max(500).default('Verified onboarding completion'),
+});
+
+export const planParamSchema = z.object({
+  planId: z.coerce.number().int().positive(),
+});
+
+export const createPlanSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_-]+$/, 'Plan code may only contain lowercase letters, numbers, - and _')
+    .min(2)
+    .max(40),
+  name: z.string().trim().min(2).max(100),
+  description: optionalNullableString(500),
+  pricePaise: z.coerce.number().int().min(0).max(1000000000),
+  billingCycle: z.enum(['monthly', 'quarterly', 'annual', 'custom']).default('annual'),
+  defaultMaxStudents: z.coerce.number().int().positive().max(200000),
+  maxTeachers: z.coerce.number().int().positive().max(50000),
+  maxAdmins: z.coerce.number().int().positive().max(200),
+  defaultMaxStorageMb: z.coerce.number().int().positive().max(10000000),
+  features: z.record(z.string(), z.boolean()).default({}),
+  extraLimits: z.record(z.string(), z.unknown()).default({}),
+  isActive: z.boolean().default(true),
+});
+
+export const updatePlanSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  description: optionalNullableString(500),
+  pricePaise: z.coerce.number().int().min(0).max(1000000000).optional(),
+  billingCycle: z.enum(['monthly', 'quarterly', 'annual', 'custom']).optional(),
+  defaultMaxStudents: z.coerce.number().int().positive().max(200000).optional(),
+  maxTeachers: z.coerce.number().int().positive().max(50000).optional(),
+  maxAdmins: z.coerce.number().int().positive().max(200).optional(),
+  defaultMaxStorageMb: z.coerce.number().int().positive().max(10000000).optional(),
+  features: z.record(z.string(), z.boolean()).optional(),
+  extraLimits: z.record(z.string(), z.unknown()).optional(),
+  isActive: z.boolean().optional(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});
+
+export const upsertModuleSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]+$/, 'Module code may only contain lowercase letters, numbers, and underscores')
+    .min(2)
+    .max(50),
+  name: z.string().trim().min(2).max(100),
+  description: optionalNullableString(500),
+  category: z
+    .enum(['core', 'academic', 'finance', 'operations', 'analytics', 'enterprise'])
+    .default('core'),
+  availabilityStatus: z
+    .enum(['ga', 'beta', 'scheduled', 'deprecated', 'disabled'])
+    .default('ga'),
+  releaseAt: isoDateTime.nullable().optional(),
+  dependsOn: optionalNullableString(50),
+  isActive: z.boolean().default(true),
+  reason: optionalNullableString(500),
+});
+
+export const schoolModuleParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  moduleCode: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]+$/),
+});
+
+export const schoolModuleOverrideSchema = z.object({
+  isEnabled: z.boolean(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});
+
+export const licenseLifecycleSchema = z.object({
+  action: z.enum([
+    'activated',
+    'renewed',
+    'extended',
+    'upgraded',
+    'downgraded',
+    'limits_updated',
+    'suspended',
+    'reactivated',
+    'custom_pricing',
+    'payment_status_updated',
+  ]),
+  planCode: z.string().trim().min(2).max(40).optional(),
+  startsAt: isoDateTime.optional(),
+  endsAt: isoDateTime.optional(),
+  graceEndsAt: isoDateTime.nullable().optional(),
+  extendDays: z.coerce.number().int().positive().max(3650).optional(),
+  status: z
+    .enum(['pending', 'active', 'grace', 'limited', 'suspended', 'expired', 'locked'])
+    .optional(),
+  maxStudents: z.coerce.number().int().positive().max(200000).optional(),
+  maxTeachers: z.coerce.number().int().positive().max(50000).optional(),
+  maxAdmins: z.coerce.number().int().positive().max(200).optional(),
+  maxStorageMb: z.coerce.number().int().positive().max(10000000).optional(),
+  billingCycle: z.enum(['monthly', 'quarterly', 'annual', 'custom']).optional(),
+  customPricePaise: z.coerce.number().int().min(0).max(1000000000).nullable().optional(),
+  paymentStatus: z.enum(['paid', 'pending', 'overdue', 'refunded']).optional(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
 });

@@ -1,4 +1,5 @@
 import { pool } from '../../config/db.js';
+import { assertSchoolSeatLimitTx } from '../../middlewares/license.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
 import {
@@ -91,17 +92,21 @@ export const revokeAllPlatformRefreshTokens = async (platformAdminId, db = pool)
 
 export const findActivePlans = async (db = pool) => {
   const { rows } = await db.query(
-    `SELECT id, code, name, description, default_max_students, default_max_storage_mb, features
+    `SELECT id, code, name, description, price_paise, billing_cycle,
+            default_max_students, max_teachers, max_admins,
+            default_max_storage_mb, features, extra_limits, is_active
      FROM plans
      WHERE is_active = TRUE
-     ORDER BY id ASC`
+     ORDER BY price_paise ASC, id ASC`
   );
   return rows;
 };
 
 export const findPlanByCode = async (code, db = pool) => {
   const { rows } = await db.query(
-    `SELECT id, code, name, default_max_students, default_max_storage_mb, features
+    `SELECT id, code, name, price_paise, billing_cycle,
+            default_max_students, max_teachers, max_admins,
+            default_max_storage_mb, features, extra_limits
      FROM plans
      WHERE LOWER(code) = $1 AND is_active = TRUE
      LIMIT 1`,
@@ -550,6 +555,8 @@ export const addSchoolAdminForPlatformTx = async ({
       throw new ApiError(404, 'School not found');
     }
 
+    await assertSchoolSeatLimitTx(client, { schoolId, seatType: 'admin' });
+
     const admin = await upsertSchoolAdminUserTx(client, {
       schoolId,
       name,
@@ -589,7 +596,12 @@ export const upsertSchoolLicense = async ({
   graceEndsAt = null,
   status,
   maxStudents,
+  maxTeachers,
+  maxAdmins,
   maxStorageMb,
+  billingCycle,
+  customPricePaise,
+  paymentStatus,
   featureFlags,
   statusReason = null,
   platformAdminId,
@@ -620,9 +632,11 @@ export const upsertSchoolLicense = async ({
     const { rows } = await client.query(
       `INSERT INTO school_licenses (
          school_id, plan_id, starts_at, ends_at, grace_ends_at, status,
-         max_students, max_storage_mb, feature_flags, status_reason, updated_by, updated_at
+         max_students, max_teachers, max_admins, max_storage_mb,
+         billing_cycle, price_paise, custom_price_paise, payment_status,
+         feature_flags, status_reason, updated_by, updated_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, NOW())
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17, NOW())
        ON CONFLICT (school_id) DO UPDATE SET
          plan_id = EXCLUDED.plan_id,
          starts_at = EXCLUDED.starts_at,
@@ -630,7 +644,13 @@ export const upsertSchoolLicense = async ({
          grace_ends_at = EXCLUDED.grace_ends_at,
          status = EXCLUDED.status,
          max_students = EXCLUDED.max_students,
+         max_teachers = EXCLUDED.max_teachers,
+         max_admins = EXCLUDED.max_admins,
          max_storage_mb = EXCLUDED.max_storage_mb,
+         billing_cycle = EXCLUDED.billing_cycle,
+         price_paise = EXCLUDED.price_paise,
+         custom_price_paise = EXCLUDED.custom_price_paise,
+         payment_status = EXCLUDED.payment_status,
          feature_flags = EXCLUDED.feature_flags,
          status_reason = EXCLUDED.status_reason,
          updated_by = EXCLUDED.updated_by,
@@ -644,9 +664,34 @@ export const upsertSchoolLicense = async ({
         graceEndsAt,
         status,
         maxStudents ?? plan.default_max_students,
+        maxTeachers ?? beforeState?.max_teachers ?? plan.max_teachers ?? 50,
+        maxAdmins ?? beforeState?.max_admins ?? plan.max_admins ?? 3,
         maxStorageMb ?? plan.default_max_storage_mb,
+        billingCycle ?? beforeState?.billing_cycle ?? plan.billing_cycle ?? 'annual',
+        plan.price_paise ?? 0,
+        customPricePaise !== undefined ? customPricePaise : (beforeState?.custom_price_paise ?? null),
+        paymentStatus ?? beforeState?.payment_status ?? 'paid',
         JSON.stringify(featureFlags ?? plan.features ?? {}),
         statusReason,
+        platformAdminId,
+      ]
+    );
+
+    await client.query(
+      `INSERT INTO license_history (
+         school_id, license_id, action, reason, previous_plan_id, new_plan_id,
+         previous_snapshot, new_snapshot, changed_by
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
+      [
+        schoolId,
+        rows[0].id,
+        beforeState ? 'status_changed' : 'created',
+        statusReason,
+        beforeState?.plan_id || null,
+        rows[0].plan_id,
+        beforeState ? JSON.stringify(beforeState) : null,
+        JSON.stringify(rows[0]),
         platformAdminId,
       ]
     );
@@ -775,13 +820,16 @@ export const patchSchoolLicenseStatus = async ({
 export const findAllOnboardedSchoolsForOwner = async () => {
   const { rows } = await pool.query(
     `SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at,
+            s.verification_status,
             s.account_manager_admin_id, s.account_manager_name,
             s.account_manager_email, s.account_manager_phone,
             ss.slug, ss.custom_domain, ss.board, ss.city, ss.state,
             sl.status AS license_status, sl.starts_at AS license_starts_at,
             sl.ends_at AS license_ends_at, sl.grace_ends_at,
             sl.next_due_at, sl.next_due_amount_paise, sl.preferred_payment_mode,
-            sl.max_students, sl.max_storage_mb, sl.feature_flags,
+            sl.max_students, sl.max_teachers, sl.max_admins, sl.max_storage_mb,
+            sl.billing_cycle, sl.price_paise, sl.custom_price_paise, sl.payment_status,
+            sl.feature_flags,
             p.code AS plan_code, p.name AS plan_name,
             (SELECT COUNT(*)::int FROM students st WHERE st.school_id = s.id AND st.status = 'active') AS active_students,
             (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS active_teachers,
@@ -1546,10 +1594,13 @@ export const findSchoolFullDetails = async (schoolId) => {
             COALESCE(s.city, ss.city) AS city,
             COALESCE(s.state, ss.state) AS state,
             sl.id AS license_id, sl.status AS license_status, sl.starts_at AS license_starts_at,
-            sl.ends_at AS license_ends_at, sl.grace_ends_at,
+            sl.ends_at AS license_ends_at, sl.grace_ends_at, sl.suspended_at,
             sl.next_due_at, sl.next_due_amount_paise, sl.preferred_payment_mode,
-            sl.max_students, sl.max_storage_mb, sl.feature_flags, sl.status_reason,
-            p.code AS plan_code, p.name AS plan_name, p.features AS plan_features
+            sl.max_students, sl.max_teachers, sl.max_admins, sl.max_storage_mb,
+            sl.billing_cycle, sl.price_paise, sl.custom_price_paise, sl.payment_status,
+            sl.feature_flags, sl.status_reason,
+            p.code AS plan_code, p.name AS plan_name, p.features AS plan_features,
+            p.price_paise AS plan_price_paise
      FROM schools s
      LEFT JOIN platform_admins vpa ON vpa.id = s.verified_by
      LEFT JOIN school_sites ss ON ss.school_id = s.id
@@ -1582,8 +1633,19 @@ export const findSchoolFullDetails = async (schoolId) => {
     }
   }
 
-  const [adminsRes, countsRes, purchases, tickets, recentErrors, snapshotsRes, checksRes, docsRes] =
-    await Promise.all([
+  const [
+    adminsRes,
+    countsRes,
+    purchases,
+    tickets,
+    recentErrors,
+    snapshotsRes,
+    checksRes,
+    docsRes,
+    licHistoryRes,
+    moduleOverridesRes,
+    centralModulesRes,
+  ] = await Promise.all([
       pool.query(
         `SELECT u.id, u.name, u.email, u.phone, u.is_active, usr.created_at AS assigned_at
          FROM user_school_roles usr
@@ -1633,6 +1695,27 @@ export const findSchoolFullDetails = async (schoolId) => {
          ORDER BY sd.created_at DESC, sd.id DESC`,
         [schoolId]
       ),
+      pool.query(
+        `SELECT lh.*, pp.name AS previous_plan_name, np.name AS new_plan_name,
+                pa.name AS changed_by_name
+         FROM license_history lh
+         LEFT JOIN plans pp ON pp.id = lh.previous_plan_id
+         LEFT JOIN plans np ON np.id = lh.new_plan_id
+         LEFT JOIN platform_admins pa ON pa.id = lh.changed_by
+         WHERE lh.school_id = $1
+         ORDER BY lh.created_at DESC, lh.id DESC
+         LIMIT 50`,
+        [schoolId]
+      ),
+      pool.query(
+        `SELECT smo.*, pa.name AS updated_by_name
+         FROM school_module_overrides smo
+         LEFT JOIN platform_admins pa ON pa.id = smo.updated_by
+         WHERE smo.school_id = $1
+         ORDER BY smo.module_code ASC`,
+        [schoolId]
+      ),
+      pool.query(`SELECT * FROM modules ORDER BY category ASC, id ASC`),
     ]);
 
   return {
@@ -1640,6 +1723,9 @@ export const findSchoolFullDetails = async (schoolId) => {
     admins: adminsRes.rows,
     verificationChecks: checksRes.rows,
     documents: docsRes.rows,
+    licenseHistory: licHistoryRes.rows,
+    moduleOverrides: moduleOverridesRes.rows,
+    centralModules: centralModulesRes.rows,
     usage: countsRes.rows[0],
     snapshots: snapshotsRes.rows,
     purchases,

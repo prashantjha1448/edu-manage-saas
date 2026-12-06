@@ -18,8 +18,11 @@ import { pool } from '../src/config/db.js';
 import { errorHandler } from '../src/middlewares/errorHandler.js';
 import { createAuthenticatePlatformAdmin } from '../src/middlewares/platformAuth.middleware.js';
 import {
+  computeEffectiveModules,
   createRequireActiveLicense,
   createRequireFeature,
+  evaluateLicenseRecord,
+  evaluateSeatLimit,
 } from '../src/middlewares/license.middleware.js';
 import {
   assignSchoolAccountManager,
@@ -45,10 +48,13 @@ import {
   escapeLikePattern,
 } from '../src/modules/platform/platform.repository.js';
 import { computeVerificationReadiness } from '../src/modules/platform/platform.onboarding.repository.js';
+import { computeDueReminderWindow } from '../src/modules/platform/platform.licensing.repository.js';
 import {
   completeApplicationSchema,
   createApplicationSchema,
+  createPlanSchema,
   globalSearchQuerySchema,
+  licenseLifecycleSchema,
   registerPrivateDocumentSchema,
   updatePlatformSchoolSchema,
 } from '../src/modules/platform/platform.schema.js';
@@ -478,6 +484,27 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       body: JSON.stringify({ adminName: 'A', adminEmail: 'a@b.com' }),
     });
     assert.equal(schoolOnComplete.status, 401);
+
+    // Phase 3 HTTP isolation on plans, module registry, license lifecycle, and renewal reminders
+    const schoolOnModules = await fetch(`${baseUrl}/api/v1/platform/modules`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnModules.status, 401);
+
+    const schoolOnLifecycle = await fetch(`${baseUrl}/api/v1/platform/schools/1/license/lifecycle`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${schoolTokOnPlatform}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'suspended', reason: 'test' }),
+    });
+    assert.equal(schoolOnLifecycle.status, 401);
+
+    const schoolOnReminders = await fetch(`${baseUrl}/api/v1/platform/licenses/reminders`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnReminders.status, 401);
   });
 
   it('handles analytics, school details, account managers, UPI/card/cash billing, and support tickets', async () => {
@@ -873,6 +900,63 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
            VALUES ($1, $2, 'school_application', $2, 'platform.application_created', 'Rolled-back 032 test')`,
           [paId, appId]
         );
+
+        // Phase 3 live constraint verification on 033 inside same rolled-back transaction
+        const sql033 = fs.readFileSync(
+          new URL('../src/sql/033_plans_modules_license_history.sql', import.meta.url),
+          'utf8'
+        );
+        await client.query(sql033);
+
+        const customPlanRes = await client.query(
+          `INSERT INTO plans (
+             code, name, price_paise, billing_cycle, default_max_students, max_teachers, max_admins
+           )
+           VALUES ('tmp_custom', 'Tmp Custom Plan', 3500000, 'annual', 1200, 90, 6)
+           RETURNING id`
+        );
+        const customPlanId = customPlanRes.rows[0].id;
+
+        await client.query(
+          `INSERT INTO school_module_overrides (school_id, module_code, is_enabled, reason, updated_by)
+           VALUES ($1, 'analytics', TRUE, 'Rolled-back beta override', $2)`,
+          [schoolId, paId]
+        );
+
+        const licRow = await client.query(
+          `SELECT id, ends_at FROM school_licenses WHERE school_id = $1 LIMIT 1`,
+          [schoolId]
+        );
+        const licId = licRow.rows[0].id;
+        const licEndsAt = licRow.rows[0].ends_at;
+
+        await client.query(
+          `INSERT INTO license_history (
+             school_id, license_id, action, reason, previous_plan_id, new_plan_id, changed_by
+           )
+           VALUES ($1, $2, 'upgraded', 'Rolled-back 033 history check', $3, $4, $5)`,
+          [schoolId, licId, plan.rows[0].id, customPlanId, paId]
+        );
+
+        await client.query(
+          `INSERT INTO renewal_reminder_logs (
+             school_id, license_id, reminder_window_days, license_ends_at, recipient_email, status, created_by
+           )
+           VALUES ($1, $2, 30, $3, 'billing@tmp.example', 'sent', $4)`,
+          [schoolId, licId, licEndsAt, paId]
+        );
+
+        await client.query('SAVEPOINT sp_dup_reminder');
+        await assert.rejects(() =>
+          client.query(
+            `INSERT INTO renewal_reminder_logs (
+               school_id, license_id, reminder_window_days, license_ends_at, recipient_email, status
+             )
+             VALUES ($1, $2, 30, $3, 'billing@tmp.example', 'sent')`,
+            [schoolId, licId, licEndsAt]
+          )
+        );
+        await client.query('ROLLBACK TO SAVEPOINT sp_dup_reminder');
       } finally {
         await client.query('ROLLBACK');
         client.release();
@@ -1005,5 +1089,76 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
     });
     assert.equal(ready.canApproveVerified, true);
     assert.equal(ready.canSignAgreement, true);
+  });
+
+  it('enforces Phase 3 five-layer module hierarchy, seat limits, suspended state, and renewal windows', () => {
+    const now = new Date('2026-12-06T12:00:00Z');
+    const modules = computeEffectiveModules({
+      planFeatures: { attendance: true, academics: false, transport: true },
+      licenseFeatureFlags: { homework: true, gate_logs: true },
+      planModuleOverrides: [{ module_code: 'fees', is_enabled: true }],
+      schoolModuleOverrides: [{ module_code: 'transport', is_enabled: false }],
+      registryModules: [
+        { code: 'attendance', availability_status: 'ga', is_active: true, depends_on: null },
+        { code: 'academics', availability_status: 'ga', is_active: true, depends_on: null },
+        { code: 'fees', availability_status: 'ga', is_active: true, depends_on: null },
+        { code: 'transport', availability_status: 'ga', is_active: true, depends_on: null },
+        { code: 'homework', availability_status: 'ga', is_active: true, depends_on: 'academics' },
+        {
+          code: 'gate_logs',
+          availability_status: 'scheduled',
+          release_at: '2026-12-20T00:00:00Z',
+          is_active: true,
+          depends_on: null,
+        },
+      ],
+      now,
+    });
+    assert.equal(modules.attendance, true);
+    assert.equal(modules.fees, true);
+    assert.equal(modules.transport, false);
+    assert.equal(modules.homework, false); // blocked because dependency 'academics' is disabled
+    assert.equal(modules.gate_logs, false); // blocked before scheduled release_at
+
+    const suspended = evaluateLicenseRecord({
+      status: 'suspended',
+      status_reason: 'Suspended by compliance team',
+      starts_at: '2026-01-01T00:00:00Z',
+      ends_at: '2027-01-01T00:00:00Z',
+    });
+    assert.equal(suspended.allowed, false);
+    assert.equal(suspended.statusCode, 403);
+    assert.equal(suspended.status, 'suspended');
+
+    assert.equal(evaluateSeatLimit({ limit: 500, currentCount: 499, seatType: 'student' }).allowed, true);
+    assert.equal(evaluateSeatLimit({ limit: 500, currentCount: 500, seatType: 'student' }).allowed, false);
+    assert.equal(evaluateSeatLimit({ limit: 40, currentCount: 40, seatType: 'teacher' }).allowed, false);
+    assert.equal(evaluateSeatLimit({ limit: 3, currentCount: 3, seatType: 'admin' }).allowed, false);
+
+    assert.equal(computeDueReminderWindow('2026-12-07T08:00:00Z', now), 1);
+    assert.equal(computeDueReminderWindow('2026-12-12T12:00:00Z', now), 7);
+    assert.equal(computeDueReminderWindow('2026-12-19T12:00:00Z', now), 14);
+    assert.equal(computeDueReminderWindow('2027-01-04T12:00:00Z', now), 30);
+    assert.equal(computeDueReminderWindow('2027-02-01T12:00:00Z', now), null);
+
+    const parsedPlan = createPlanSchema.parse({
+      code: 'campus_plus',
+      name: 'Campus Plus',
+      pricePaise: 7500000,
+      billingCycle: 'annual',
+      defaultMaxStudents: 3500,
+      maxTeachers: 250,
+      maxAdmins: 10,
+      defaultMaxStorageMb: 51200,
+      features: { attendance: true, analytics: true },
+    });
+    assert.equal(parsedPlan.maxTeachers, 250);
+
+    const parsedLifecycle = licenseLifecycleSchema.parse({
+      action: 'upgraded',
+      planCode: 'enterprise',
+      reason: 'Upgraded school campus plan',
+    });
+    assert.equal(parsedLifecycle.action, 'upgraded');
   });
 });

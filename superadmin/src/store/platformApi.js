@@ -64,6 +64,8 @@ export const platformApi = createApi({
   tagTypes: [
     'Analytics',
     'Plans',
+    'Modules',
+    'RenewalReminders',
     'Schools',
     'SchoolDetails',
     'SchoolAuditLogs',
@@ -458,6 +460,72 @@ export const platformApi = createApi({
       transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
       providesTags: ['SupportLogs'],
     }),
+
+    createPlan: builder.mutation({
+      query: (body) => ({ url: '/platform/plans', method: 'POST', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Plans', 'Analytics'],
+    }),
+
+    updatePlan: builder.mutation({
+      query: ({ planId, ...body }) => ({
+        url: `/platform/plans/${planId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Plans', 'Schools', 'SchoolDetails'],
+    }),
+
+    getModules: builder.query({
+      query: () => '/platform/modules',
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['Modules'],
+    }),
+
+    upsertModule: builder.mutation({
+      query: (body) => ({ url: '/platform/modules', method: 'PUT', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Modules', 'Plans', 'SchoolDetails'],
+    }),
+
+    overrideSchoolModule: builder.mutation({
+      query: ({ schoolId, moduleCode, ...body }) => ({
+        url: `/platform/schools/${schoolId}/modules/${moduleCode}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs'],
+    }),
+
+    applyLicenseLifecycle: builder.mutation({
+      query: ({ schoolId, ...body }) => ({
+        url: `/platform/schools/${schoolId}/license/lifecycle`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'RenewalReminders', 'Analytics'],
+    }),
+
+    getSchoolLicenseHistory: builder.query({
+      query: (schoolId) => `/platform/schools/${schoolId}/license/history`,
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['SchoolDetails'],
+    }),
+
+    getRenewalReminders: builder.query({
+      query: () => '/platform/licenses/reminders',
+      transformResponse: (res) => res?.data || { due: [], logs: [] },
+      providesTags: ['RenewalReminders'],
+    }),
+
+    dispatchRenewalReminders: builder.mutation({
+      query: () => ({ url: '/platform/licenses/reminders/dispatch', method: 'POST' }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['RenewalReminders'],
+    }),
   }),
 });
 
@@ -502,6 +570,15 @@ export const {
   useGetPlatformErrorsQuery,
   useLazyGetSupportViewQuery,
   useGetSupportLogsQuery,
+  useCreatePlanMutation,
+  useUpdatePlanMutation,
+  useGetModulesQuery,
+  useUpsertModuleMutation,
+  useOverrideSchoolModuleMutation,
+  useApplyLicenseLifecycleMutation,
+  useGetSchoolLicenseHistoryQuery,
+  useGetRenewalRemindersQuery,
+  useDispatchRenewalRemindersMutation,
 } = platformApi;
 
 export async function uploadPrivateDocumentWithAuth({

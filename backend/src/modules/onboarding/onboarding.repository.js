@@ -1,4 +1,5 @@
 import { pool } from '../../config/db.js';
+import { assertSchoolSeatLimitTx } from '../../middlewares/license.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
 import { consumeVerifiedOtp } from '../otp/otp.service.js';
@@ -302,6 +303,8 @@ const approveStudentTx = async (client, appRow, schoolId) => {
     await assignSchoolRoleTx(client, { userId: studentUserId, schoolId, role: 'student' });
   }
 
+  await assertSchoolSeatLimitTx(client, { schoolId, seatType: 'student' });
+
   const studentRes = await client.query(
     `INSERT INTO students (
        school_id, user_id, scholar_number, full_name, dob, gender, status
@@ -377,6 +380,8 @@ const approveTeacherTx = async (client, appRow, schoolId) => {
     prefix: 'EMP',
     tableName: 'teachers',
   });
+
+  await assertSchoolSeatLimitTx(client, { schoolId, seatType: 'teacher' });
 
   const teacherRes = await client.query(
     `INSERT INTO teachers (

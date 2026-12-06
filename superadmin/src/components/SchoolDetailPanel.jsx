@@ -16,10 +16,12 @@ import ConfirmDialog from './ConfirmDialog.jsx';
 import VerificationDocumentsSection from './VerificationDocumentsSection.jsx';
 import {
   formatApiError,
+  useApplyLicenseLifecycleMutation,
   useCreateSchoolAdminMutation,
   useGetSchoolAuditLogsQuery,
   useGetSchoolDetailsQuery,
   useLazyExportSchoolDataQuery,
+  useOverrideSchoolModuleMutation,
   useRecordPurchaseMutation,
   useUpdateAccountManagerMutation,
   useUpdateSchoolProfileMutation,
@@ -68,7 +70,21 @@ export default function SchoolDetailPanel({
   const [updateAccountManager, { isLoading: savingManager }] = useUpdateAccountManagerMutation();
   const [recordPurchase, { isLoading: savingPurchase }] = useRecordPurchaseMutation();
   const [createSchoolAdmin, { isLoading: savingAdmin }] = useCreateSchoolAdminMutation();
+  const [applyLicenseLifecycle, { isLoading: savingLifecycle }] = useApplyLicenseLifecycleMutation();
+  const [overrideSchoolModule, { isLoading: savingModule }] = useOverrideSchoolModuleMutation();
   const [triggerExport, { isFetching: exporting }] = useLazyExportSchoolDataQuery();
+
+  const [licenseConfirm, setLicenseConfirm] = useState(null);
+  const [licForm, setLicForm] = useState({
+    planCode: 'starter',
+    maxStudents: '500',
+    maxTeachers: '50',
+    maxAdmins: '3',
+    maxStorageMb: '5120',
+    billingCycle: 'annual',
+    customPriceInr: '',
+    paymentStatus: 'paid',
+  });
 
   const [profileForm, setProfileForm] = useState({
     name: '',
@@ -162,6 +178,19 @@ export default function SchoolDetailPanel({
         ...prev,
         planCode: data.school.plan_code || plans[0]?.code || 'starter',
       }));
+      setLicForm({
+        planCode: data.school.plan_code || plans[0]?.code || 'starter',
+        maxStudents: String(data.school.max_students ?? 500),
+        maxTeachers: String(data.school.max_teachers ?? 50),
+        maxAdmins: String(data.school.max_admins ?? 3),
+        maxStorageMb: String(data.school.max_storage_mb ?? 5120),
+        billingCycle: data.school.billing_cycle || 'annual',
+        customPriceInr:
+          data.school.custom_price_paise !== null && data.school.custom_price_paise !== undefined
+            ? String(Math.round(Number(data.school.custom_price_paise) / 100))
+            : '',
+        paymentStatus: data.school.payment_status || 'paid',
+      });
     }
   }, [data, plans]);
 
@@ -184,12 +213,49 @@ export default function SchoolDetailPanel({
     admins = [],
     verificationChecks = [],
     documents = [],
+    licenseHistory = [],
+    moduleOverrides = [],
+    centralModules = [],
     usage = {},
     purchases = [],
     tickets = [],
     recentErrors = [],
   } = data;
   const featureEntries = extractFeatureEntries(school.feature_flags);
+  const overrideMap = new Map(moduleOverrides.map((ov) => [ov.module_code, ov]));
+
+  async function confirmLicenseAction(reason) {
+    if (!licenseConfirm) return;
+    const cfg = licenseConfirm;
+    setLicenseConfirm(null);
+    setBanner(null);
+    try {
+      if (cfg.kind === 'module') {
+        await overrideSchoolModule({
+          schoolId: school.id,
+          moduleCode: cfg.moduleCode,
+          isEnabled: cfg.isEnabled,
+          reason,
+        }).unwrap();
+        setBanner({
+          type: 'ok',
+          text: `Module "${cfg.moduleCode}" ${cfg.isEnabled ? 'enabled' : 'disabled'} via override for ${school.name}.`,
+        });
+      } else {
+        await applyLicenseLifecycle({
+          schoolId: school.id,
+          ...cfg.payload,
+          reason,
+        }).unwrap();
+        setBanner({
+          type: 'ok',
+          text: `License updated (${cfg.payload.action}) and recorded in immutable history.`,
+        });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
 
   async function confirmProfileSave(reason) {
     setEditConfirmOpen(false);
@@ -573,36 +639,357 @@ export default function SchoolDetailPanel({
       )}
 
       {section === 'license' && (
-        <div className="sa-subcard">
-          <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-            <div>
-              <h2 style={{ margin: 0, fontSize: 17 }}>License &amp; Plan Controls</h2>
-              <div className="sa-muted">
-                Plan: {school.plan_name || school.plan_code || 'Unassigned'} · Status: {school.license_status || 'none'} · Max Students: {school.max_students ?? '—'} · Storage: {school.max_storage_mb ?? '—'} MB
+        <div className="sa-stack">
+          <div className="sa-subcard">
+            <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 17 }}>License Lifecycle &amp; Subscription Controls</h2>
+                <div className="sa-muted" style={{ marginTop: 4 }}>
+                  Verification Status:{' '}
+                  <span className={`sa-badge ${statusTone(school.verification_status || 'active')}`}>
+                    {school.verification_status || 'active'}
+                  </span>{' '}
+                  · License Status:{' '}
+                  <span className={`sa-badge ${statusTone(school.license_status)}`}>
+                    {school.license_status || 'unassigned'}
+                  </span>{' '}
+                  · Plan: <strong>{school.plan_name || school.plan_code || 'Unassigned'}</strong>
+                </div>
+              </div>
+              <div className="sa-actions">
+                <button
+                  type="button"
+                  className="sa-btn primary"
+                  disabled={savingLifecycle}
+                  onClick={() =>
+                    setLicenseConfirm({
+                      kind: 'lifecycle',
+                      title: `Renew ${school.name} License (+1 Year)?`,
+                      description: 'Extends expiry by 365 days, activates license, and records snapshot in license history.',
+                      defaultReason: 'Annual subscription renewed',
+                      payload: { action: 'renewed', extendDays: 365, paymentStatus: 'paid' },
+                    })
+                  }
+                >
+                  Renew (+1 Year)
+                </button>
+                <button
+                  type="button"
+                  className="sa-btn"
+                  disabled={savingLifecycle}
+                  onClick={() =>
+                    setLicenseConfirm({
+                      kind: 'lifecycle',
+                      title: `Extend ${school.name} License (+30 Days)?`,
+                      description: 'Extends license expiry by 30 days and logs immutable snapshot.',
+                      defaultReason: '30-day renewal grace extension granted',
+                      payload: { action: 'extended', extendDays: 30 },
+                    })
+                  }
+                >
+                  Extend (+30d)
+                </button>
+                {school.license_status !== 'suspended' && school.license_status !== 'locked' ? (
+                  <button
+                    type="button"
+                    className="sa-btn danger"
+                    disabled={savingLifecycle}
+                    onClick={() =>
+                      setLicenseConfirm({
+                        kind: 'lifecycle',
+                        tone: 'danger',
+                        title: `Suspend ${school.name} License?`,
+                        description: 'Verification status remains unchanged while license access is suspended.',
+                        defaultReason: 'License suspended pending compliance or billing review',
+                        payload: { action: 'suspended' },
+                      })
+                    }
+                  >
+                    Suspend License
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="sa-btn primary"
+                    disabled={savingLifecycle}
+                    onClick={() =>
+                      setLicenseConfirm({
+                        kind: 'lifecycle',
+                        title: `Reactivate ${school.name} License?`,
+                        description: 'Restores active license access and clears suspension timestamp.',
+                        defaultReason: 'Subscription dues / compliance resolved',
+                        payload: { action: 'reactivated' },
+                      })
+                    }
+                  >
+                    Reactivate License
+                  </button>
+                )}
               </div>
             </div>
-            <div className="sa-actions">
-              <button type="button" className="sa-btn primary" onClick={() => onEditLicense(school)}>
-                Change Plan / Limits / Modules / Renew
-              </button>
-              {school.license_status !== 'locked' ? (
-                <button type="button" className="sa-btn danger" onClick={() => onQuickStatus(school, 'locked')}>
-                  Suspend School
+
+            <div className="sa-kpis" style={{ marginBottom: 14 }}>
+              <div className="sa-kpi">
+                <span className="sa-muted">Students Quota</span>
+                <strong>{usage.active_students ?? 0} / {school.max_students ?? '—'}</strong>
+              </div>
+              <div className="sa-kpi">
+                <span className="sa-muted">Teachers Quota</span>
+                <strong>{usage.active_teachers ?? 0} / {school.max_teachers ?? 50}</strong>
+              </div>
+              <div className="sa-kpi">
+                <span className="sa-muted">Admins Quota</span>
+                <strong>{admins.filter((a) => a.is_active).length} / {school.max_admins ?? 3}</strong>
+              </div>
+              <div className="sa-kpi">
+                <span className="sa-muted">Billing / Pricing</span>
+                <strong style={{ fontSize: 18 }}>
+                  {school.custom_price_paise !== null && school.custom_price_paise !== undefined
+                    ? `${formatInr(school.custom_price_paise)} (Custom)`
+                    : formatInr(school.price_paise ?? school.plan_price_paise)}
+                </strong>
+                <div className="sa-muted">
+                  {school.billing_cycle || 'annual'} · Payment: {school.payment_status || 'paid'}
+                </div>
+              </div>
+            </div>
+
+            <div className="sa-muted" style={{ marginBottom: 12 }}>
+              Starts: {formatDateTime(school.license_starts_at)} · Ends: {formatDateTime(school.license_ends_at)} · Grace: {formatDateTime(school.grace_ends_at)}
+            </div>
+
+            <div className="sa-form">
+              <div className="sa-form-row">
+                <div className="sa-field">
+                  <label htmlFor="sd-plan">Upgrade / Downgrade Plan</label>
+                  <select id="sd-plan" value={licForm.planCode} onChange={(e) => setLicForm({ ...licForm, planCode: e.target.value })}>
+                    {plans.map((p) => (
+                      <option key={p.code} value={p.code}>
+                        {p.name} ({formatInr(p.price_paise)} / {p.billing_cycle || 'annual'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-cycle">Billing Cycle</label>
+                  <select id="sd-cycle" value={licForm.billingCycle} onChange={(e) => setLicForm({ ...licForm, billingCycle: e.target.value })}>
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="annual">Annual</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-cprice">Custom Price (INR, optional)</label>
+                  <input id="sd-cprice" type="number" min={0} placeholder="Leave blank for plan rate" value={licForm.customPriceInr} onChange={(e) => setLicForm({ ...licForm, customPriceInr: e.target.value })} />
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-payst">Payment Status</label>
+                  <select id="sd-payst" value={licForm.paymentStatus} onChange={(e) => setLicForm({ ...licForm, paymentStatus: e.target.value })}>
+                    <option value="paid">Paid</option>
+                    <option value="pending">Pending</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="refunded">Refunded</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="sa-form-row">
+                <div className="sa-field">
+                  <label htmlFor="sd-max-stu">Student Limit</label>
+                  <input id="sd-max-stu" type="number" min={1} value={licForm.maxStudents} onChange={(e) => setLicForm({ ...licForm, maxStudents: e.target.value })} />
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-max-tea">Teacher Limit</label>
+                  <input id="sd-max-tea" type="number" min={1} value={licForm.maxTeachers} onChange={(e) => setLicForm({ ...licForm, maxTeachers: e.target.value })} />
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-max-adm">Admin Limit</label>
+                  <input id="sd-max-adm" type="number" min={1} value={licForm.maxAdmins} onChange={(e) => setLicForm({ ...licForm, maxAdmins: e.target.value })} />
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="sd-max-sto">Storage Limit (MB)</label>
+                  <input id="sd-max-sto" type="number" min={100} value={licForm.maxStorageMb} onChange={(e) => setLicForm({ ...licForm, maxStorageMb: e.target.value })} />
+                </div>
+              </div>
+
+              <div className="sa-actions">
+                <button
+                  type="button"
+                  className="sa-btn primary"
+                  disabled={savingLifecycle}
+                  onClick={() =>
+                    setLicenseConfirm({
+                      kind: 'lifecycle',
+                      title: `Apply Plan Change (${licForm.planCode}) to ${school.name}?`,
+                      description: 'Upgrades/downgrades plan defaults while preserving historical license snapshots.',
+                      defaultReason: `Changed subscription plan to ${licForm.planCode}`,
+                      payload: {
+                        action: 'upgraded',
+                        planCode: licForm.planCode,
+                        billingCycle: licForm.billingCycle,
+                      },
+                    })
+                  }
+                >
+                  Change Plan
                 </button>
-              ) : (
-                <button type="button" className="sa-btn primary" onClick={() => onQuickStatus(school, 'active')}>
-                  Reactivate School
+                <button
+                  type="button"
+                  className="sa-btn"
+                  disabled={savingLifecycle}
+                  onClick={() =>
+                    setLicenseConfirm({
+                      kind: 'lifecycle',
+                      title: `Update Seat & Storage Limits for ${school.name}?`,
+                      description: 'Enforced immediately in backend seat quota checks on admissions & role assignments.',
+                      defaultReason: 'Adjusted school seat/storage limits',
+                      payload: {
+                        action: 'limits_updated',
+                        maxStudents: Number(licForm.maxStudents),
+                        maxTeachers: Number(licForm.maxTeachers),
+                        maxAdmins: Number(licForm.maxAdmins),
+                        maxStorageMb: Number(licForm.maxStorageMb),
+                      },
+                    })
+                  }
+                >
+                  Update Limits
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="sa-btn"
+                  disabled={savingLifecycle}
+                  onClick={() =>
+                    setLicenseConfirm({
+                      kind: 'lifecycle',
+                      title: `Save Custom Pricing & Payment Status for ${school.name}?`,
+                      description: 'Updates custom negotiated rate, billing cycle, and payment status.',
+                      defaultReason: 'Updated custom school pricing / billing status',
+                      payload: {
+                        action: 'custom_pricing',
+                        billingCycle: licForm.billingCycle,
+                        customPricePaise:
+                          licForm.customPriceInr !== ''
+                            ? Math.round(Number(licForm.customPriceInr) * 100)
+                            : null,
+                        paymentStatus: licForm.paymentStatus,
+                      },
+                    })
+                  }
+                >
+                  Save Pricing &amp; Payment Status
+                </button>
+                <button type="button" className="sa-btn" onClick={() => onEditLicense(school)}>
+                  Advanced Dates Editor
+                </button>
+              </div>
             </div>
           </div>
-          <div className="sa-muted" style={{ marginBottom: 8 }}>
-            Starts: {formatDateTime(school.license_starts_at)} · Ends: {formatDateTime(school.license_ends_at)} · Grace: {formatDateTime(school.grace_ends_at)}
+
+          <div className="sa-subcard">
+            <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>
+              Five-Layer Module Overrides ({school.name})
+            </h3>
+            <p className="sa-muted" style={{ margin: '0 0 12px', fontSize: 12.5 }}>
+              Hierarchy: Plan → License → School Override → School Roles → User Permissions. Dependency rules are validated by the backend.
+            </p>
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead>
+                  <tr>
+                    <th>Module</th>
+                    <th>Registry Status</th>
+                    <th>Effective State</th>
+                    <th>Override Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {centralModules.map((mod) => {
+                    const ov = overrideMap.get(mod.code);
+                    const flagVal = school.feature_flags?.[mod.code] ?? school.plan_features?.[mod.code];
+                    const effective = ov ? Boolean(ov.is_enabled) : Boolean(flagVal);
+                    return (
+                      <tr key={mod.code}>
+                        <td>
+                          <strong>{mod.name}</strong> <span className="sa-mono sa-muted">({mod.code})</span>
+                          {mod.depends_on && (
+                            <div className="sa-muted">Depends on: {mod.depends_on}</div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`sa-badge ${statusTone(mod.availability_status === 'ga' ? 'active' : 'grace')}`}>
+                            {mod.availability_status}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`sa-badge ${effective ? 'ok' : 'danger'}`}>
+                            {effective ? 'Enabled' : 'Disabled'}
+                          </span>
+                          {ov && <span className="sa-muted"> (Override)</span>}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`sa-btn ${effective ? 'danger' : 'primary'}`}
+                            disabled={savingModule}
+                            onClick={() =>
+                              setLicenseConfirm({
+                                kind: 'module',
+                                tone: effective ? 'danger' : 'primary',
+                                title: `${effective ? 'Disable' : 'Enable'} "${mod.name}" for ${school.name}?`,
+                                description: `Applies school-level module override and records audit snapshot.`,
+                                defaultReason: `${effective ? 'Disabled' : 'Enabled'} ${mod.code} module override`,
+                                moduleCode: mod.code,
+                                isEnabled: !effective,
+                              })
+                            }
+                          >
+                            {effective ? 'Disable Module' : 'Enable Module'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div className="sa-chips">
-            {featureEntries.map((f) => (
-              <span key={f.key} className={`sa-chip ${f.enabled ? '' : 'off'}`}>{f.key}</span>
-            ))}
+
+          <div className="sa-subcard">
+            <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Immutable License History</h3>
+            <div className="sa-table-wrap">
+              <table className="sa-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Action</th>
+                    <th>Plan Transition</th>
+                    <th>Actor</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {licenseHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="sa-muted">No license history snapshots recorded yet.</td>
+                    </tr>
+                  ) : (
+                    licenseHistory.map((h) => (
+                      <tr key={h.id}>
+                        <td className="sa-muted">{formatDateTime(h.created_at)}</td>
+                        <td><span className="sa-badge">{h.action}</span></td>
+                        <td>
+                          {h.previous_plan_name || '—'} → <strong>{h.new_plan_name || '—'}</strong>
+                        </td>
+                        <td>{h.changed_by_name || 'System'}</td>
+                        <td>{h.reason || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -875,6 +1262,20 @@ export default function SchoolDetailPanel({
         minReasonLength={3}
         onConfirm={confirmProfileSave}
         onCancel={() => setEditConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(licenseConfirm)}
+        title={licenseConfirm?.title || ''}
+        description={licenseConfirm?.description || ''}
+        confirmLabel="Confirm & Record Audit"
+        tone={licenseConfirm?.tone || 'primary'}
+        withReason
+        reasonLabel="Mandatory Reason (min 3 chars)"
+        defaultReason={licenseConfirm?.defaultReason || ''}
+        minReasonLength={3}
+        onConfirm={confirmLicenseAction}
+        onCancel={() => setLicenseConfirm(null)}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import { pool } from '../../config/db.js';
+import { assertSchoolSeatLimitTx } from '../../middlewares/license.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
 
@@ -331,6 +332,10 @@ export const setMemberSchoolRoleTx = async ({
     const userRes = await client.query(`SELECT id FROM users WHERE id = $1`, [targetUserId]);
     if (!userRes.rows[0]) {
       throw new ApiError(404, 'User not found');
+    }
+
+    if (role === 'admin' && isActive) {
+      await assertSchoolSeatLimitTx(client, { schoolId, seatType: 'admin', targetUserId });
     }
 
     const { rows } = await client.query(

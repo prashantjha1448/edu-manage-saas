@@ -6,16 +6,19 @@ import {
   getAnalyticsOverview,
   getApplicationDetails,
   getAuditedSupportView,
+  getCentralModules,
   getDocumentSignedUrl,
   getErrorEvents,
   getGlobalSearch,
   getInquiries,
+  getLicenseHistory,
   getNotificationsFeed,
   getPlans,
   getPlatformAdmins,
   getPlatformSchools,
   getPrivateDocumentFile,
   getPurchases,
+  getRenewalReminders,
   getSchoolAuditLogs,
   getSchoolDetails,
   getSchoolExport,
@@ -28,8 +31,10 @@ import {
   patchApplicationVerificationStatus,
   patchInquiryStatus,
   patchLicenseStatus,
+  patchPlan,
   patchReviewPrivateDocument,
   patchSchoolAccountManager,
+  patchSchoolModuleOverride,
   patchSchoolProfile,
   patchSchoolVerificationCheck,
   patchTicket,
@@ -40,15 +45,19 @@ import {
   platformVerify2fa,
   postApplication,
   postApplicationComplete,
+  postDispatchRenewalReminders,
+  postPlan,
   postPlatformSchool,
   postPrivateDocumentSignature,
   postPrivateDocumentUpload,
   postRegisterPrivateDocument,
   postSchoolAdmin,
+  postSchoolLicenseLifecycle,
   postSchoolPurchase,
   postTicket,
   postUsageSnapshot,
   provisionInquiry,
+  putCentralModule,
   putSchoolLicense,
 } from './platform.controller.js';
 
@@ -96,6 +105,12 @@ router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/search', platformSearchLimiter, getGlobalSearch);
 router.get('/notifications', getNotificationsFeed);
 router.get('/plans', getPlans);
+router.post('/plans', postPlan);
+router.patch('/plans/:planId', patchPlan);
+router.get('/modules', getCentralModules);
+router.put('/modules', putCentralModule);
+router.get('/licenses/reminders', getRenewalReminders);
+router.post('/licenses/reminders/dispatch', postDispatchRenewalReminders);
 
 router.get('/inquiries', getInquiries);
 router.patch('/inquiries/:inquiryId/status', patchInquiryStatus);
@@ -141,6 +156,9 @@ router.get('/schools/:schoolId/export', getSchoolExport);
 router.post('/schools/:schoolId/admins', postSchoolAdmin);
 router.put('/schools/:schoolId/license', putSchoolLicense);
 router.patch('/schools/:schoolId/license/status', patchLicenseStatus);
+router.post('/schools/:schoolId/license/lifecycle', postSchoolLicenseLifecycle);
+router.get('/schools/:schoolId/license/history', getLicenseHistory);
+router.patch('/schools/:schoolId/modules/:moduleCode', patchSchoolModuleOverride);
 router.get('/schools/:schoolId/usage', getUsage);
 router.post('/schools/:schoolId/usage/snapshot', postUsageSnapshot);
 router.get('/schools/:schoolId/purchases', getSchoolPurchases);

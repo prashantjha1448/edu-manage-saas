@@ -75,6 +75,18 @@ import {
   updateOnboardingApplicationTx,
   updateVerificationCheckTx,
 } from './platform.onboarding.repository.js';
+import {
+  createSubscriptionPlanTx,
+  dispatchDueRenewalRemindersTx,
+  findCentralModuleRegistry,
+  findConfigurablePlans,
+  findRenewalRemindersOverview,
+  findSchoolLicenseHistory,
+  performLicenseLifecycleActionTx,
+  setSchoolModuleOverrideTx,
+  updateSubscriptionPlanTx,
+  upsertModuleRegistryEntryTx,
+} from './platform.licensing.repository.js';
 
 const BCRYPT_ROUNDS = 10;
 const PLATFORM_REFRESH_TTL_MS = 12 * 60 * 60 * 1000;
@@ -131,6 +143,16 @@ const defaultDeps = {
   findPrivateDocumentWithKeyById,
   reviewPrivateDocumentTx,
   completeVerifiedApplicationStep3Tx,
+  findConfigurablePlans,
+  createSubscriptionPlanTx,
+  updateSubscriptionPlanTx,
+  findCentralModuleRegistry,
+  upsertModuleRegistryEntryTx,
+  setSchoolModuleOverrideTx,
+  performLicenseLifecycleActionTx,
+  findSchoolLicenseHistory,
+  findRenewalRemindersOverview,
+  dispatchDueRenewalRemindersTx,
   invalidateCache,
   loginLockout,
 };
@@ -730,3 +752,39 @@ export const completeVerifiedApplication = async (params, deps = defaultDeps) =>
     adminPhone: params.adminPhone ? normalizePhone(params.adminPhone) : null,
   });
 };
+
+export const listConfigurablePlans = async (deps = defaultDeps) =>
+  deps.findConfigurablePlans();
+
+export const createSubscriptionPlan = async (params, deps = defaultDeps) =>
+  deps.createSubscriptionPlanTx(params);
+
+export const updateSubscriptionPlan = async (params, deps = defaultDeps) =>
+  deps.updateSubscriptionPlanTx(params);
+
+export const listCentralModules = async (deps = defaultDeps) =>
+  deps.findCentralModuleRegistry();
+
+export const saveCentralModule = async (params, deps = defaultDeps) =>
+  deps.upsertModuleRegistryEntryTx(params);
+
+export const overrideSchoolModule = async (params, deps = defaultDeps) => {
+  const updated = await deps.setSchoolModuleOverrideTx(params);
+  await (deps.invalidateCache || invalidateCache)(cacheKeys.schoolLicense(params.schoolId));
+  return updated;
+};
+
+export const applyLicenseLifecycleAction = async (params, deps = defaultDeps) => {
+  const updated = await deps.performLicenseLifecycleActionTx(params);
+  await (deps.invalidateCache || invalidateCache)(cacheKeys.schoolLicense(params.schoolId));
+  return updated;
+};
+
+export const getSchoolLicenseHistory = async (schoolId, deps = defaultDeps) =>
+  deps.findSchoolLicenseHistory(schoolId);
+
+export const getRenewalRemindersOverview = async (deps = defaultDeps) =>
+  deps.findRenewalRemindersOverview();
+
+export const dispatchRenewalReminders = async (params, deps = defaultDeps) =>
+  deps.dispatchDueRenewalRemindersTx(params);

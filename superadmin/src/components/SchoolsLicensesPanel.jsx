@@ -28,7 +28,7 @@ import CreateSchoolWizard from './CreateSchoolWizard.jsx';
 import PaginationControls from './PaginationControls.jsx';
 import SchoolDetailPanel from './SchoolDetailPanel.jsx';
 
-const LICENSE_STATUSES = ['active', 'grace', 'limited', 'expired', 'locked'];
+const LICENSE_STATUSES = ['active', 'grace', 'limited', 'suspended', 'expired', 'locked', 'pending'];
 
 function collectFeatureKeys(planFeatures, currentFlags) {
   const keys = new Set();
@@ -104,7 +104,15 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
       endsAt: toLocalInputValue(school.license_ends_at),
       graceEndsAt: toLocalInputValue(school.grace_ends_at),
       maxStudents: String(school.max_students ?? matchedPlan?.default_max_students ?? 500),
+      maxTeachers: String(school.max_teachers ?? matchedPlan?.max_teachers ?? 50),
+      maxAdmins: String(school.max_admins ?? matchedPlan?.max_admins ?? 3),
       maxStorageMb: String(school.max_storage_mb ?? matchedPlan?.default_max_storage_mb ?? 5120),
+      billingCycle: school.billing_cycle || matchedPlan?.billing_cycle || 'annual',
+      customPriceInr:
+        school.custom_price_paise !== null && school.custom_price_paise !== undefined
+          ? String(Math.round(Number(school.custom_price_paise) / 100))
+          : '',
+      paymentStatus: school.payment_status || 'paid',
       featureFlags: buildInitialFeatureFlags(matchedPlan?.features, school.feature_flags),
       statusReason: '',
     });
@@ -116,7 +124,10 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
       ...prev,
       planCode: nextPlanCode,
       maxStudents: plan ? String(plan.default_max_students) : prev.maxStudents,
+      maxTeachers: plan ? String(plan.max_teachers ?? 50) : prev.maxTeachers,
+      maxAdmins: plan ? String(plan.max_admins ?? 3) : prev.maxAdmins,
       maxStorageMb: plan ? String(plan.default_max_storage_mb) : prev.maxStorageMb,
+      billingCycle: plan?.billing_cycle || prev.billingCycle,
       featureFlags: plan
         ? buildInitialFeatureFlags(plan.features, prev.featureFlags)
         : prev.featureFlags,
@@ -135,7 +146,15 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         endsAt: toIsoOrUndefined(licenseForm.endsAt),
         graceEndsAt: toIsoOrUndefined(licenseForm.graceEndsAt),
         maxStudents: Number(licenseForm.maxStudents),
+        maxTeachers: Number(licenseForm.maxTeachers),
+        maxAdmins: Number(licenseForm.maxAdmins),
         maxStorageMb: Number(licenseForm.maxStorageMb),
+        billingCycle: licenseForm.billingCycle,
+        customPricePaise:
+          licenseForm.customPriceInr !== ''
+            ? Math.round(Number(licenseForm.customPriceInr) * 100)
+            : null,
+        paymentStatus: licenseForm.paymentStatus,
         featureFlags: licenseForm.featureFlags,
         statusReason: licenseForm.statusReason,
       });
@@ -204,7 +223,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
 
   const filteredSchools = schools.filter((s) => {
     if (schoolStatusFilter === 'active' && s.license_status !== 'active') return false;
-    if (schoolStatusFilter === 'suspended' && !['locked', 'expired'].includes(s.license_status)) return false;
+    if (schoolStatusFilter === 'suspended' && !['locked', 'expired', 'suspended'].includes(s.license_status)) return false;
     if (schoolStatusFilter === 'expiring' && !isExpiringWithin30Days(s)) return false;
     if (['grace', 'limited', 'locked', 'expired'].includes(schoolStatusFilter) && s.license_status !== schoolStatusFilter) {
       return false;
@@ -382,8 +401,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                         </div>
                       </td>
                       <td>
-                        <div><strong>{school.active_students ?? 0}</strong> / {school.max_students ?? '—'} students</div>
-                        <div className="sa-muted">{school.active_teachers ?? 0}T · {school.active_staff ?? 0}St</div>
+                        <div><strong>{school.active_students ?? 0}</strong> / {school.max_students ?? '—'} stu</div>
+                        <div className="sa-muted">{school.active_teachers ?? 0}/{school.max_teachers ?? 50}T · {school.school_admins_count ?? 0}/{school.max_admins ?? 3}A</div>
                       </td>
                       <td>
                         <div>
@@ -398,9 +417,16 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                         </div>
                       </td>
                       <td>
-                        <span className={`sa-badge ${statusTone(school.license_status)}`}>
-                          {school.license_status || 'none'}
-                        </span>
+                        <div className="sa-actions" style={{ gap: 4 }}>
+                          <span className={`sa-badge ${statusTone(school.license_status)}`}>
+                            Lic: {school.license_status || 'none'}
+                          </span>
+                          {school.verification_status && (
+                            <span className={`sa-badge ${statusTone(school.verification_status)}`}>
+                              Ver: {school.verification_status}
+                            </span>
+                          )}
+                        </div>
                         <div className="sa-muted" style={{ marginTop: 4 }}>
                           Tickets: {school.open_tickets_count ?? 0} · 7d Crashes: {school.crashes_7d_count ?? 0}
                         </div>
@@ -505,8 +531,41 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               <input id="lic-students" type="number" min={1} required value={licenseForm.maxStudents} onChange={(e) => setLicenseForm({ ...licenseForm, maxStudents: e.target.value })} />
             </div>
             <div className="sa-field">
+              <label htmlFor="lic-teachers">Max Teachers</label>
+              <input id="lic-teachers" type="number" min={1} required value={licenseForm.maxTeachers} onChange={(e) => setLicenseForm({ ...licenseForm, maxTeachers: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="lic-admins">Max Admins</label>
+              <input id="lic-admins" type="number" min={1} required value={licenseForm.maxAdmins} onChange={(e) => setLicenseForm({ ...licenseForm, maxAdmins: e.target.value })} />
+            </div>
+            <div className="sa-field">
               <label htmlFor="lic-storage">Max Storage (MB)</label>
               <input id="lic-storage" type="number" min={100} required value={licenseForm.maxStorageMb} onChange={(e) => setLicenseForm({ ...licenseForm, maxStorageMb: e.target.value })} />
+            </div>
+          </div>
+
+          <div className="sa-form-row">
+            <div className="sa-field">
+              <label htmlFor="lic-cycle">Billing Cycle</label>
+              <select id="lic-cycle" value={licenseForm.billingCycle} onChange={(e) => setLicenseForm({ ...licenseForm, billingCycle: e.target.value })}>
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="annual">Annual</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <div className="sa-field">
+              <label htmlFor="lic-cprice">Custom Price (INR, optional)</label>
+              <input id="lic-cprice" type="number" min={0} value={licenseForm.customPriceInr} onChange={(e) => setLicenseForm({ ...licenseForm, customPriceInr: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="lic-pay">Payment Status</label>
+              <select id="lic-pay" value={licenseForm.paymentStatus} onChange={(e) => setLicenseForm({ ...licenseForm, paymentStatus: e.target.value })}>
+                <option value="paid">Paid</option>
+                <option value="pending">Pending</option>
+                <option value="overdue">Overdue</option>
+                <option value="refunded">Refunded</option>
+              </select>
             </div>
           </div>
 

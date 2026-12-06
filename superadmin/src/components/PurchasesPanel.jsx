@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { CreditCard, Plus, RefreshCw } from 'lucide-react';
 import { selectPlatformAuth } from '../store/authSlice.js';
 import PaginationControls from './PaginationControls.jsx';
+import PlansModulesPanel from './PlansModulesPanel.jsx';
 import {
   formatApiError,
   useGetPurchasesQuery,
@@ -19,6 +20,7 @@ import {
 
 export default function PurchasesPanel({ schools, plans }) {
   const { selectedSchoolId } = useSelector(selectPlatformAuth);
+  const [subTab, setSubTab] = useState('purchases');
   const [schoolFilter, setSchoolFilter] = useState(selectedSchoolId || '');
   const [modeFilter, setModeFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -94,11 +96,35 @@ export default function PurchasesPanel({ schools, plans }) {
   const pagedPurchases = purchases.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
-    <section aria-label="Billing, Purchases and Next Due">
-      {banner && <div className={`sa-banner ${banner.type}`} role="status">{banner.text}</div>}
-      {error && <div className="sa-banner error" role="alert">{formatApiError(error)}</div>}
+    <section aria-label="Billing, Licenses, Plans and Modules" className="sa-stack">
+      <div className="sa-subnav" role="tablist" aria-label="Billing and Licenses sub-navigation">
+        {[
+          { id: 'purchases', label: 'Purchases & Next Due' },
+          { id: 'plans', label: 'Subscription Plans' },
+          { id: 'modules', label: 'Module Registry' },
+          { id: 'reminders', label: 'Renewal Reminders' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={subTab === item.id}
+            className={`sa-subtab ${subTab === item.id ? 'active' : ''}`}
+            onClick={() => setSubTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
-      <div className="sa-card">
+      {subTab !== 'purchases' ? (
+        <PlansModulesPanel mode={subTab} plans={plans} />
+      ) : (
+        <>
+          {banner && <div className={`sa-banner ${banner.type}`} role="status">{banner.text}</div>}
+          {error && <div className="sa-banner error" role="alert">{formatApiError(error)}</div>}
+
+          <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 19 }}>
@@ -270,6 +296,8 @@ export default function PurchasesPanel({ schools, plans }) {
           onPageChange={setPage}
         />
       </div>
+        </>
+      )}
     </section>
   );
 }

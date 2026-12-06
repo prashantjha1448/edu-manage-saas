@@ -2,6 +2,58 @@ import { pool } from '../config/db.js';
 import { ApiError } from '../utils/ApiError.js';
 import { cacheAside, cacheKeys } from '../utils/cache.js';
 
+export const computeEffectiveModules = ({
+  planFeatures = {},
+  licenseFeatureFlags = {},
+  registryModules = [],
+  planModuleOverrides = [],
+  schoolModuleOverrides = [],
+  now = new Date(),
+} = {}) => {
+  const effective = {
+    ...(planFeatures || {}),
+    ...(licenseFeatureFlags || {}),
+  };
+
+  for (const pm of planModuleOverrides || []) {
+    effective[pm.module_code] = Boolean(pm.is_enabled);
+  }
+
+  for (const [k, v] of Object.entries(licenseFeatureFlags || {})) {
+    effective[k] = Boolean(v);
+  }
+
+  for (const ov of schoolModuleOverrides || []) {
+    effective[ov.module_code] = Boolean(ov.is_enabled);
+  }
+
+  if (Array.isArray(registryModules) && registryModules.length > 0) {
+    const regMap = new Map(registryModules.map((m) => [m.code, m]));
+    for (const mod of registryModules) {
+      if (
+        !mod.is_active ||
+        mod.availability_status === 'disabled' ||
+        (mod.availability_status === 'scheduled' &&
+          mod.release_at &&
+          new Date(mod.release_at) > now)
+      ) {
+        effective[mod.code] = false;
+      }
+    }
+    for (const mod of registryModules) {
+      if (effective[mod.code] && mod.depends_on) {
+        const depActive = Boolean(effective[mod.depends_on]);
+        const depReg = regMap.get(mod.depends_on);
+        if (!depActive || (depReg && !depReg.is_active)) {
+          effective[mod.code] = false;
+        }
+      }
+    }
+  }
+
+  return effective;
+};
+
 export const fetchSchoolLicenseFromDb = async (schoolId, db = pool) => {
   const { rows } = await db.query(
     `SELECT sl.id,
@@ -15,7 +67,13 @@ export const fetchSchoolLicenseFromDb = async (schoolId, db = pool) => {
             sl.grace_ends_at,
             sl.status,
             sl.max_students,
+            sl.max_teachers,
+            sl.max_admins,
             sl.max_storage_mb,
+            sl.billing_cycle,
+            sl.price_paise,
+            sl.custom_price_paise,
+            sl.payment_status,
             sl.feature_flags,
             sl.status_reason
      FROM school_licenses sl
@@ -24,7 +82,28 @@ export const fetchSchoolLicenseFromDb = async (schoolId, db = pool) => {
      LIMIT 1`,
     [schoolId]
   );
-  return rows[0] || null;
+  const license = rows[0];
+  if (!license) return null;
+
+  const [modsRes, planModsRes, schoolModsRes] = await Promise.all([
+    db.query(
+      `SELECT code, availability_status, release_at, depends_on, is_active FROM modules`
+    ),
+    db.query(`SELECT module_code, is_enabled FROM plan_modules WHERE plan_id = $1`, [
+      license.plan_id,
+    ]),
+    db.query(
+      `SELECT module_code, is_enabled FROM school_module_overrides WHERE school_id = $1`,
+      [schoolId]
+    ),
+  ]);
+
+  return {
+    ...license,
+    registryModules: modsRes.rows,
+    planModuleOverrides: planModsRes.rows,
+    schoolModuleOverrides: schoolModsRes.rows,
+  };
 };
 
 export const evaluateLicenseRecord = (license, now = new Date()) => {
@@ -37,19 +116,34 @@ export const evaluateLicenseRecord = (license, now = new Date()) => {
     };
   }
 
-  const features = {
-    ...(license.plan_features || {}),
-    ...(license.feature_flags || {}),
-  };
+  const features = computeEffectiveModules({
+    planFeatures: license.plan_features,
+    licenseFeatureFlags: license.feature_flags,
+    registryModules: license.registryModules,
+    planModuleOverrides: license.planModuleOverrides,
+    schoolModuleOverrides: license.schoolModuleOverrides,
+    now,
+  });
 
-  if (license.status === 'locked') {
+  if (license.status === 'locked' || license.status === 'suspended') {
     return {
       allowed: false,
-      status: 'locked',
+      status: license.status,
       statusCode: 403,
       message:
         license.status_reason ||
-        'School account is locked by platform administration. Contact support.',
+        `School account is ${license.status} by platform administration. Contact support.`,
+      license: { ...license, features },
+    };
+  }
+
+  if (license.status === 'pending') {
+    return {
+      allowed: false,
+      status: 'pending',
+      statusCode: 403,
+      message:
+        license.status_reason || 'School license is pending activation by platform administration.',
       license: { ...license, features },
     };
   }
@@ -129,6 +223,73 @@ export const evaluateLicenseRecord = (license, now = new Date()) => {
   };
 };
 
+export const evaluateSeatLimit = ({ limit, currentCount, seatType }) => {
+  if (limit === null || limit === undefined) return { allowed: true };
+  const numericLimit = Number(limit);
+  const numericCount = Number(currentCount || 0);
+  if (Number.isInteger(numericLimit) && numericLimit > 0 && numericCount >= numericLimit) {
+    const label = seatType.charAt(0).toUpperCase() + seatType.slice(1);
+    return {
+      allowed: false,
+      message: `${label} license limit reached (${numericCount}/${numericLimit}). Upgrade your subscription plan or limits.`,
+    };
+  }
+  return { allowed: true };
+};
+
+export const assertSchoolSeatLimitTx = async (
+  db,
+  { schoolId, seatType, targetUserId = null }
+) => {
+  const licRes = await db.query(
+    `SELECT max_students, max_teachers, max_admins
+     FROM school_licenses
+     WHERE school_id = $1
+     LIMIT 1`,
+    [schoolId]
+  );
+  const license = licRes.rows[0];
+  if (!license) return;
+
+  let currentCount = 0;
+  let limit = null;
+
+  if (seatType === 'student') {
+    limit = license.max_students;
+    const countRes = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM students WHERE school_id = $1 AND status = 'active'`,
+      [schoolId]
+    );
+    currentCount = countRes.rows[0]?.cnt || 0;
+  } else if (seatType === 'teacher') {
+    limit = license.max_teachers;
+    const countRes = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM teachers WHERE school_id = $1 AND status = 'active'`,
+      [schoolId]
+    );
+    currentCount = countRes.rows[0]?.cnt || 0;
+  } else if (seatType === 'admin') {
+    limit = license.max_admins;
+    if (targetUserId) {
+      const existing = await db.query(
+        `SELECT 1 FROM user_school_roles WHERE school_id = $1 AND user_id = $2 AND role = 'admin' AND is_active = TRUE LIMIT 1`,
+        [schoolId, targetUserId]
+      );
+      if (existing.rows[0]) return;
+    }
+    const countRes = await db.query(
+      `SELECT COUNT(*)::int AS cnt FROM user_school_roles WHERE school_id = $1 AND role = 'admin' AND is_active = TRUE`,
+      [schoolId]
+    );
+    currentCount = countRes.rows[0]?.cnt || 0;
+  }
+
+  const verdict = evaluateSeatLimit({ limit, currentCount, seatType });
+  if (!verdict.allowed) {
+    throw new ApiError(403, verdict.message);
+  }
+};
+
 export const createRequireActiveLicense = (
   deps = { fetchSchoolLicenseFromDb, cacheAside }
 ) => {
@@ -179,7 +340,7 @@ export const createRequireFeature = (licenseMw = requireActiveLicense) => {
       if (!req.schoolLicense?.features?.[featureName]) {
         throw new ApiError(
           403,
-          `Feature "${featureName}" is disabled on your school's current plan`
+          `Module "${featureName}" is disabled on your school's current license or plan`
         );
       }
       next();
@@ -188,3 +349,4 @@ export const createRequireFeature = (licenseMw = requireActiveLicense) => {
 };
 
 export const requireFeature = createRequireFeature();
+export const requireModule = requireFeature;
