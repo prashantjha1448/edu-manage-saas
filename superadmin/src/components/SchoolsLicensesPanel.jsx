@@ -1,6 +1,14 @@
 import { useState } from 'react';
+import { useDispatch } from 'react-redux';
 import { Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
-import { platformData } from '../api/platformClient.js';
+import { setActiveTab, setSelectedSchoolId } from '../store/authSlice.js';
+import {
+  formatApiError,
+  useCreateSchoolAdminMutation,
+  useCreateSchoolMutation,
+  usePatchLicenseStatusMutation,
+  useUpdateLicenseMutation,
+} from '../store/platformApi.js';
 import {
   compactObject,
   formatDateTime,
@@ -38,16 +46,17 @@ function buildInitialFeatureFlags(planFeatures, existingFlags) {
   return result;
 }
 
-export default function SchoolsLicensesPanel({
-  schools,
-  plans,
-  loading,
-  onReload,
-  onSelectSchoolForSupport,
-}) {
-  const [banner, setBanner] = useState(null);
-  const [busy, setBusy] = useState(false);
+export default function SchoolsLicensesPanel({ schools, plans, loading, onReload }) {
+  const dispatch = useDispatch();
 
+  const [createSchool, { isLoading: creatingSchool }] = useCreateSchoolMutation();
+  const [updateLicense, { isLoading: savingLicense }] = useUpdateLicenseMutation();
+  const [patchLicenseStatus, { isLoading: patchingStatus }] = usePatchLicenseStatusMutation();
+  const [createSchoolAdmin, { isLoading: addingAdmin }] = useCreateSchoolAdminMutation();
+
+  const busy = creatingSchool || savingLicense || patchingStatus || addingAdmin;
+
+  const [banner, setBanner] = useState(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createForm, setCreateForm] = useState({
     schoolName: '',
@@ -111,7 +120,6 @@ export default function SchoolsLicensesPanel({
 
   async function handleCreateSchool(event) {
     event.preventDefault();
-    setBusy(true);
     setBanner(null);
     try {
       const payload = compactObject({
@@ -120,10 +128,7 @@ export default function SchoolsLicensesPanel({
         startsAt: toIsoOrUndefined(createForm.startsAt),
         endsAt: toIsoOrUndefined(createForm.endsAt),
       });
-      await platformData('/platform/schools', {
-        method: 'POST',
-        body: payload,
-      });
+      await createSchool(payload).unwrap();
       setBanner({ type: 'ok', text: `Created school "${createForm.schoolName}" with admin & license.` });
       setShowCreateForm(false);
       setCreateForm({
@@ -142,18 +147,14 @@ export default function SchoolsLicensesPanel({
         startsAt: '',
         endsAt: '',
       });
-      await onReload();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
   async function handleSaveLicense(event) {
     event.preventDefault();
     if (!editingSchool || !licenseForm) return;
-    setBusy(true);
     setBanner(null);
     try {
       const payload = compactObject({
@@ -167,18 +168,12 @@ export default function SchoolsLicensesPanel({
         featureFlags: licenseForm.featureFlags,
         statusReason: licenseForm.statusReason,
       });
-      await platformData(`/platform/schools/${editingSchool.id}/license`, {
-        method: 'PUT',
-        body: payload,
-      });
+      await updateLicense({ schoolId: editingSchool.id, ...payload }).unwrap();
       setBanner({ type: 'ok', text: `License updated for ${editingSchool.name}.` });
       setEditingSchool(null);
       setLicenseForm(null);
-      await onReload();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
@@ -188,40 +183,32 @@ export default function SchoolsLicensesPanel({
       nextStatus === 'locked' ? 'Overdue subscription invoice' : 'Manual owner adjustment',
     );
     if (reason === null) return;
-    setBusy(true);
     setBanner(null);
     try {
-      await platformData(`/platform/schools/${school.id}/license/status`, {
-        method: 'PATCH',
-        body: compactObject({ status: nextStatus, statusReason: reason }),
-      });
+      await patchLicenseStatus({
+        schoolId: school.id,
+        ...compactObject({ status: nextStatus, statusReason: reason }),
+      }).unwrap();
       setBanner({ type: 'ok', text: `${school.name} status set to ${nextStatus}.` });
-      await onReload();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
   async function handleCreateAdmin(event) {
     event.preventDefault();
     if (!adminTargetSchool) return;
-    setBusy(true);
     setBanner(null);
     try {
-      await platformData(`/platform/schools/${adminTargetSchool.id}/admins`, {
-        method: 'POST',
-        body: compactObject(adminForm),
-      });
+      await createSchoolAdmin({
+        schoolId: adminTargetSchool.id,
+        ...compactObject(adminForm),
+      }).unwrap();
       setBanner({ type: 'ok', text: `Added school admin "${adminForm.name}" for ${adminTargetSchool.name}.` });
       setAdminTargetSchool(null);
       setAdminForm({ name: '', email: '', phone: '', password: '' });
-      await onReload();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
@@ -467,7 +454,15 @@ export default function SchoolsLicensesPanel({
                           <ShieldAlert size={14} aria-hidden="true" />
                           Limit
                         </button>
-                        <button type="button" className="sa-btn" onClick={() => onSelectSchoolForSupport(school.id)} disabled={busy}>
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          onClick={() => {
+                            dispatch(setSelectedSchoolId(school.id));
+                            dispatch(setActiveTab('support'));
+                          }}
+                          disabled={busy}
+                        >
                           Inspect
                         </button>
                       </div>

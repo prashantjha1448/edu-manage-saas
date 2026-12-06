@@ -1,102 +1,75 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
 import { Activity, Camera, Eye, RefreshCw, ShieldCheck } from 'lucide-react';
-import { platformData } from '../api/platformClient.js';
+import { selectPlatformAuth, setSelectedSchoolId } from '../store/authSlice.js';
+import {
+  formatApiError,
+  useCaptureUsageSnapshotMutation,
+  useGetPlatformErrorsQuery,
+  useGetSchoolUsageQuery,
+  useGetSupportLogsQuery,
+  useLazyGetSupportViewQuery,
+} from '../store/platformApi.js';
 import { formatDateTime, statusTone } from '../utils/formatters.js';
 
-export default function UsageErrorsSupportPanel({ schools, selectedSchoolId, onSelectSchoolId }) {
-  const [banner, setBanner] = useState(null);
-  const [busy, setBusy] = useState(false);
-
-  const [usageData, setUsageData] = useState(null);
-  const [supportReason, setSupportReason] = useState('');
-  const [supportView, setSupportView] = useState(null);
-  const [supportLogs, setSupportLogs] = useState([]);
-
-  const [errorSchoolFilter, setErrorSchoolFilter] = useState('');
-  const [errorStatusFilter, setErrorStatusFilter] = useState('');
-  const [errorEvents, setErrorEvents] = useState([]);
-
+export default function UsageErrorsSupportPanel({ schools }) {
+  const dispatch = useDispatch();
+  const { selectedSchoolId } = useSelector(selectPlatformAuth);
   const activeSchoolId = selectedSchoolId || (schools[0] ? String(schools[0].id) : '');
 
-  const loadUsage = useCallback(async (schoolId) => {
-    if (!schoolId) {
-      setUsageData(null);
-      return;
-    }
-    const data = await platformData(`/platform/schools/${schoolId}/usage`);
-    setUsageData(data);
-  }, []);
+  const [banner, setBanner] = useState(null);
+  const [supportReason, setSupportReason] = useState('');
+  const [errorSchoolFilter, setErrorSchoolFilter] = useState('');
+  const [errorStatusFilter, setErrorStatusFilter] = useState('');
 
-  const loadErrors = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (errorSchoolFilter) params.set('schoolId', errorSchoolFilter);
-    if (errorStatusFilter) params.set('statusCode', errorStatusFilter);
-    params.set('limit', '50');
-    const qs = params.toString();
-    const data = await platformData(`/platform/errors?${qs}`);
-    setErrorEvents(Array.isArray(data) ? data : []);
-  }, [errorSchoolFilter, errorStatusFilter]);
+  const { data: usageData } = useGetSchoolUsageQuery(activeSchoolId, {
+    skip: !activeSchoolId,
+  });
+  const [captureSnapshot, { isLoading: capturing }] = useCaptureUsageSnapshotMutation();
 
-  const loadSupportLogs = useCallback(async (schoolId) => {
-    const qs = schoolId ? `?schoolId=${encodeURIComponent(schoolId)}` : '';
-    const data = await platformData(`/platform/support-logs${qs}`);
-    setSupportLogs(Array.isArray(data) ? data : []);
-  }, []);
+  const {
+    data: errorEvents = [],
+    isFetching: loadingErrors,
+    refetch: refetchErrors,
+  } = useGetPlatformErrorsQuery({
+    schoolId: errorSchoolFilter,
+    statusCode: errorStatusFilter,
+  });
 
-  useEffect(() => {
-    let cancelled = false;
-    async function hydrate() {
-      try {
-        await Promise.all([
-          loadUsage(activeSchoolId),
-          loadErrors(),
-          loadSupportLogs(activeSchoolId),
-        ]);
-      } catch (err) {
-        if (!cancelled) setBanner({ type: 'error', text: err.message });
-      }
-    }
-    hydrate();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSchoolId, loadUsage, loadErrors, loadSupportLogs]);
+  const { data: supportLogs = [] } = useGetSupportLogsQuery(activeSchoolId, {
+    skip: !activeSchoolId,
+  });
+  const [triggerSupportView, { data: supportView, isFetching: inspecting }] =
+    useLazyGetSupportViewQuery();
+
+  const busy = capturing || inspecting;
 
   async function handleTakeSnapshot() {
     if (!activeSchoolId) return;
-    setBusy(true);
     setBanner(null);
     try {
-      await platformData(`/platform/schools/${activeSchoolId}/usage/snapshot`, {
-        method: 'POST',
-      });
-      await loadUsage(activeSchoolId);
+      await captureSnapshot(activeSchoolId).unwrap();
       setBanner({ type: 'ok', text: 'Usage snapshot captured.' });
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
   async function handleSupportInspect(event) {
     event.preventDefault();
     if (!activeSchoolId) return;
-    setBusy(true);
     setBanner(null);
     try {
-      const qs = new URLSearchParams({ reason: supportReason.trim() }).toString();
-      const data = await platformData(`/platform/schools/${activeSchoolId}/support-view?${qs}`);
-      setSupportView(data);
-      await loadSupportLogs(activeSchoolId);
+      const data = await triggerSupportView({
+        schoolId: activeSchoolId,
+        reason: supportReason.trim(),
+      }).unwrap();
       setBanner({
         type: 'ok',
         text: `Read-only support access logged (Audit ID #${data.auditLogId}).`,
       });
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
@@ -121,10 +94,7 @@ export default function UsageErrorsSupportPanel({ schools, selectedSchoolId, onS
             <select
               id="inspect-school"
               value={activeSchoolId}
-              onChange={(e) => {
-                setSupportView(null);
-                onSelectSchoolId(e.target.value);
-              }}
+              onChange={(e) => dispatch(setSelectedSchoolId(e.target.value))}
               style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               {schools.map((s) => (
@@ -186,7 +156,7 @@ export default function UsageErrorsSupportPanel({ schools, selectedSchoolId, onS
           </div>
         </form>
 
-        {supportView?.school && (
+        {supportView?.school && String(supportView.school.id) === activeSchoolId && (
           <div className="sa-banner ok" style={{ marginTop: 14 }}>
             <div className="sa-actions" style={{ marginBottom: 6 }}>
               <ShieldCheck size={16} aria-hidden="true" />
@@ -232,7 +202,7 @@ export default function UsageErrorsSupportPanel({ schools, selectedSchoolId, onS
               onChange={(e) => setErrorStatusFilter(e.target.value)}
               style={{ width: 140, minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             />
-            <button type="button" className="sa-btn" onClick={loadErrors} disabled={busy}>
+            <button type="button" className="sa-btn" onClick={refetchErrors} disabled={loadingErrors || busy}>
               <RefreshCw size={14} aria-hidden="true" />
               Reload
             </button>
@@ -254,7 +224,7 @@ export default function UsageErrorsSupportPanel({ schools, selectedSchoolId, onS
               {errorEvents.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="sa-muted">
-                    No recorded error events match the filters.
+                    {loadingErrors ? 'Loading error events…' : 'No recorded error events match the filters.'}
                   </td>
                 </tr>
               ) : (

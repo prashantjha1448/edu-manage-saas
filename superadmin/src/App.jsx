@@ -1,7 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Activity, Building2, Inbox, LogOut, ShieldCheck } from 'lucide-react';
-import { platformData } from './api/platformClient.js';
-import { usePlatformAuth } from './context/PlatformAuthContext.jsx';
+import { useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Activity, Building2, Inbox, LogOut, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { useTheme } from './context/ThemeContext.jsx';
+import {
+  hydratePlatformSession,
+  selectPlatformAuth,
+  setActiveTab,
+} from './store/authSlice.js';
+import {
+  formatApiError,
+  useGetPlansQuery,
+  useGetSchoolsQuery,
+  useLogoutPlatformMutation,
+} from './store/platformApi.js';
 import LoginPage from './pages/LoginPage.jsx';
 import SchoolsLicensesPanel from './components/SchoolsLicensesPanel.jsx';
 import LeadsPanel from './components/LeadsPanel.jsx';
@@ -13,41 +24,36 @@ const TABS = [
   { id: 'support', label: 'Usage, Errors & Support', icon: Activity },
 ];
 
+const THEME_ICON = {
+  system: Monitor,
+  light: Sun,
+  dark: Moon,
+};
+
 export default function App() {
-  const { admin, loading: authLoading, isAuthenticated, devBypassNotice, logout } = usePlatformAuth();
-
-  const [tab, setTab] = useState('schools');
-  const [schools, setSchools] = useState([]);
-  const [plans, setPlans] = useState([]);
-  const [dataLoading, setDataLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [selectedSchoolId, setSelectedSchoolId] = useState('');
-
-  const loadWorkspace = useCallback(async () => {
-    if (!isAuthenticated) return;
-    setDataLoading(true);
-    setError('');
-    try {
-      const [schoolsRes, plansRes] = await Promise.all([
-        platformData('/platform/schools'),
-        platformData('/platform/plans'),
-      ]);
-      const nextSchools = Array.isArray(schoolsRes) ? schoolsRes : [];
-      setSchools(nextSchools);
-      setPlans(Array.isArray(plansRes) ? plansRes : []);
-      if (nextSchools.length > 0 && !selectedSchoolId) {
-        setSelectedSchoolId(String(nextSchools[0].id));
-      }
-    } catch (err) {
-      setError(err.message || 'Failed to load platform workspace.');
-    } finally {
-      setDataLoading(false);
-    }
-  }, [isAuthenticated, selectedSchoolId]);
+  const dispatch = useDispatch();
+  const { theme, cycleTheme } = useTheme();
+  const { admin, loading: authLoading, devBypassNotice, activeTab } = useSelector(selectPlatformAuth);
+  const isAuthenticated = Boolean(admin);
 
   useEffect(() => {
-    loadWorkspace();
-  }, [loadWorkspace]);
+    dispatch(hydratePlatformSession());
+  }, [dispatch]);
+
+  const {
+    data: schools = [],
+    isFetching: schoolsLoading,
+    error: schoolsError,
+    refetch: refetchSchools,
+  } = useGetSchoolsQuery(undefined, { skip: !isAuthenticated });
+
+  const {
+    data: plans = [],
+    error: plansError,
+    refetch: refetchPlans,
+  } = useGetPlansQuery(undefined, { skip: !isAuthenticated });
+
+  const [logoutPlatform, { isLoading: loggingOut }] = useLogoutPlatformMutation();
 
   if (authLoading) {
     return (
@@ -65,6 +71,8 @@ export default function App() {
   const restrictedCount = schools.filter((s) =>
     ['locked', 'expired', 'limited', 'grace'].includes(s.license_status),
   ).length;
+  const loadError = schoolsError || plansError;
+  const ThemeIcon = THEME_ICON[theme] || Monitor;
 
   return (
     <>
@@ -78,7 +86,22 @@ export default function App() {
             <span className="sa-muted">
               {admin?.name} ({admin?.email})
             </span>
-            <button type="button" className="sa-btn" onClick={logout}>
+            <button
+              type="button"
+              className="sa-btn"
+              onClick={cycleTheme}
+              title={`Theme: ${theme}`}
+              aria-label={`Switch theme (current: ${theme})`}
+            >
+              <ThemeIcon size={15} aria-hidden="true" />
+              {theme}
+            </button>
+            <button
+              type="button"
+              className="sa-btn"
+              disabled={loggingOut}
+              onClick={() => logoutPlatform()}
+            >
               <LogOut size={15} aria-hidden="true" />
               Sign Out
             </button>
@@ -95,9 +118,9 @@ export default function App() {
           </div>
         )}
 
-        {error && (
+        {loadError && (
           <div className="sa-banner error" role="alert">
-            {error}
+            {formatApiError(loadError, 'Failed to load platform workspace.')}
           </div>
         )}
 
@@ -128,8 +151,8 @@ export default function App() {
                 key={item.id}
                 type="button"
                 className="sa-tab"
-                aria-current={tab === item.id ? 'page' : undefined}
-                onClick={() => setTab(item.id)}
+                aria-current={activeTab === item.id ? 'page' : undefined}
+                onClick={() => dispatch(setActiveTab(item.id))}
               >
                 <Icon size={15} aria-hidden="true" />
                 {item.label}
@@ -138,33 +161,21 @@ export default function App() {
           })}
         </nav>
 
-        {tab === 'schools' && (
+        {activeTab === 'schools' && (
           <SchoolsLicensesPanel
             schools={schools}
             plans={plans}
-            loading={dataLoading}
-            onReload={loadWorkspace}
-            onSelectSchoolForSupport={(schoolId) => {
-              setSelectedSchoolId(String(schoolId));
-              setTab('support');
+            loading={schoolsLoading}
+            onReload={() => {
+              refetchSchools();
+              refetchPlans();
             }}
           />
         )}
 
-        {tab === 'leads' && (
-          <LeadsPanel
-            plans={plans}
-            onProvisioned={loadWorkspace}
-          />
-        )}
+        {activeTab === 'leads' && <LeadsPanel plans={plans} />}
 
-        {tab === 'support' && (
-          <UsageErrorsSupportPanel
-            schools={schools}
-            selectedSchoolId={selectedSchoolId}
-            onSelectSchoolId={setSelectedSchoolId}
-          />
-        )}
+        {activeTab === 'support' && <UsageErrorsSupportPanel schools={schools} />}
       </main>
     </>
   );

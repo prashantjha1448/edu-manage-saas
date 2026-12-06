@@ -36,18 +36,29 @@ const apiLimiter = createRateLimiter({
     message: 'Too many requests. Please slow down.',
 })
 
+const DEV_LOCAL_ORIGINS = [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:5174',
+    'http://127.0.0.1:5174',
+    'http://localhost:3001',
+    'http://127.0.0.1:3001',
+];
+
 export const getAllowedOrigins = (env = process.env) => {
-    const raw =
-        env.CLIENT_URL ||
-        (env.NODE_ENV === 'production'
-            ? ''
-            : 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174');
-    return new Set(
-        raw
-            .split(',')
-            .map((item) => item.trim())
-            .filter(Boolean)
-    );
+    const configured = [env.CLIENT_URL, env.SUPERADMIN_URL, env.LANDING_URL]
+        .filter(Boolean)
+        .join(',');
+    const origins = configured
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+
+    if (env.NODE_ENV !== 'production') {
+        origins.push(...DEV_LOCAL_ORIGINS);
+    }
+
+    return new Set(origins);
 };
 
 app.use(helmet())

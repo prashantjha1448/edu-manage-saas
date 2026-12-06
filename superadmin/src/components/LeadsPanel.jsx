@@ -1,51 +1,39 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
-import { platformData } from '../api/platformClient.js';
+import {
+  formatApiError,
+  useGetLeadsQuery,
+  useProvisionLeadMutation,
+  useUpdateLeadStatusMutation,
+} from '../store/platformApi.js';
 import { compactObject, formatDateTime, normalizeSlug, statusTone } from '../utils/formatters.js';
 
 const LEAD_FILTERS = ['', 'pending', 'contacted', 'provisioned', 'rejected'];
 
-export default function LeadsPanel({ plans, onProvisioned }) {
+export default function LeadsPanel({ plans }) {
   const [statusFilter, setStatusFilter] = useState('');
-  const [leads, setLeads] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState(null);
-
   const [provisioningLead, setProvisioningLead] = useState(null);
   const [provForm, setProvForm] = useState(null);
 
-  const loadLeads = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
-      const data = await platformData(`/platform/inquiries${qs}`);
-      setLeads(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+  const {
+    data: leads = [],
+    isFetching: loading,
+    error: fetchError,
+    refetch,
+  } = useGetLeadsQuery(statusFilter);
 
-  useEffect(() => {
-    loadLeads();
-  }, [loadLeads]);
+  const [updateLeadStatus, { isLoading: updatingStatus }] = useUpdateLeadStatusMutation();
+  const [provisionLead, { isLoading: provisioning }] = useProvisionLeadMutation();
+  const busy = updatingStatus || provisioning;
 
   async function handleStatusUpdate(lead, nextStatus) {
-    setBusy(true);
     setBanner(null);
     try {
-      await platformData(`/platform/inquiries/${lead.id}/status`, {
-        method: 'PATCH',
-        body: { status: nextStatus },
-      });
+      await updateLeadStatus({ inquiryId: lead.id, status: nextStatus }).unwrap();
       setBanner({ type: 'ok', text: `Marked lead ${lead.reference_code} as ${nextStatus}.` });
-      await loadLeads();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
@@ -69,37 +57,31 @@ export default function LeadsPanel({ plans, onProvisioned }) {
   async function handleProvision(event) {
     event.preventDefault();
     if (!provisioningLead || !provForm) return;
-    setBusy(true);
     setBanner(null);
     try {
       const payload = compactObject({
         ...provForm,
         slug: normalizeSlug(provForm.slug || provForm.schoolCode),
       });
-      await platformData(`/platform/inquiries/${provisioningLead.id}/provision`, {
-        method: 'POST',
-        body: payload,
-      });
+      await provisionLead({ inquiryId: provisioningLead.id, ...payload }).unwrap();
       setBanner({
         type: 'ok',
         text: `Provisioned "${provisioningLead.school_name}" (${payload.schoolCode}) from lead ${provisioningLead.reference_code}.`,
       });
       setProvisioningLead(null);
       setProvForm(null);
-      await loadLeads();
-      if (onProvisioned) await onProvisioned();
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-    } finally {
-      setBusy(false);
+      setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
 
+  const displayError = banner || (fetchError ? { type: 'error', text: formatApiError(fetchError) } : null);
+
   return (
     <section aria-label="Demo Leads and Provisioning">
-      {banner && (
-        <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
-          {banner.text}
+      {displayError && (
+        <div className={`sa-banner ${displayError.type}`} role="status" aria-live="polite">
+          {displayError.text}
         </div>
       )}
 
@@ -125,7 +107,7 @@ export default function LeadsPanel({ plans, onProvisioned }) {
                 </option>
               ))}
             </select>
-            <button type="button" className="sa-btn" onClick={loadLeads} disabled={loading || busy}>
+            <button type="button" className="sa-btn" onClick={refetch} disabled={loading || busy}>
               <RefreshCw size={15} aria-hidden="true" />
               Refresh
             </button>

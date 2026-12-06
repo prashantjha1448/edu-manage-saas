@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
-import { usePlatformAuth } from '../context/PlatformAuthContext.jsx';
+import {
+  formatApiError,
+  useLoginPlatformMutation,
+  useVerifyPlatform2faMutation,
+} from '../store/platformApi.js';
 
 function extractSecretFromUri(uri) {
   if (!uri) return null;
@@ -9,33 +13,32 @@ function extractSecretFromUri(uri) {
 }
 
 export default function LoginPage() {
-  const { startLogin, verify2fa } = usePlatformAuth();
+  const [loginPlatform, { isLoading: loginBusy }] = useLoginPlatformMutation();
+  const [verifyPlatform2fa, { isLoading: verifyBusy }] = useVerifyPlatform2faMutation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [mfaChallenge, setMfaChallenge] = useState(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+
+  const busy = loginBusy || verifyBusy;
 
   async function handlePasswordSubmit(event) {
     event.preventDefault();
     setError('');
-    setBusy(true);
     try {
-      const result = await startLogin({ email, password });
-      if (!result.completed && result.requires2fa) {
+      const data = await loginPlatform({ email, password }).unwrap();
+      if (data?.requires2fa !== false && data?.mfaToken) {
         setMfaChallenge({
-          mfaToken: result.mfaToken,
-          setupRequired: result.setupRequired,
-          otpauthUri: result.otpauthUri,
+          mfaToken: data.mfaToken,
+          setupRequired: Boolean(data.setupRequired),
+          otpauthUri: data.otpauthUri || null,
         });
         setTotpCode('');
       }
     } catch (err) {
-      setError(err.message || 'Sign-in failed.');
-    } finally {
-      setBusy(false);
+      setError(formatApiError(err, 'Sign-in failed.'));
     }
   }
 
@@ -43,16 +46,13 @@ export default function LoginPage() {
     event.preventDefault();
     if (!mfaChallenge) return;
     setError('');
-    setBusy(true);
     try {
-      await verify2fa({
+      await verifyPlatform2fa({
         mfaToken: mfaChallenge.mfaToken,
         totpCode,
-      });
+      }).unwrap();
     } catch (err) {
-      setError(err.message || 'Invalid 2FA verification code.');
-    } finally {
-      setBusy(false);
+      setError(formatApiError(err, 'Invalid 2FA verification code.'));
     }
   }
 

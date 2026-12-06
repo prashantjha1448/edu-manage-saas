@@ -219,6 +219,12 @@ describe('Stage 1 Common Layer, Security & Stage 0 Seed Guard', () => {
     assert.equal(allowedCors.status, 200);
     assert.equal(allowedCors.headers.get('access-control-allow-origin'), 'http://localhost:5173');
 
+    const superadminCors = await fetch(`${appBaseUrl}/api/v1/health`, {
+      headers: { Origin: 'http://localhost:5174' },
+    });
+    assert.equal(superadminCors.status, 200);
+    assert.equal(superadminCors.headers.get('access-control-allow-origin'), 'http://localhost:5174');
+
     const docsJsonRes = await fetch(`${appBaseUrl}/api/v1/docs.json`);
     const spec = await docsJsonRes.json();
     assert.equal(docsJsonRes.status, 200);
