@@ -121,7 +121,7 @@ router.get('/documents/:documentId/file', getPrivateDocumentFile);
 router.use(authenticatePlatformAdmin);
 
 router.get('/auth/me', platformMe);
-router.get('/admins', getPlatformAdmins);
+router.get('/admins', requirePlatformPermission('schools:read'), getPlatformAdmins);
 router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/search', platformSearchLimiter, getGlobalSearch);
 router.get('/notifications', getNotificationsFeed);
@@ -137,7 +137,7 @@ router.post(
   postDispatchRenewalReminders
 );
 
-router.get('/inquiries', getInquiries);
+router.get('/inquiries', requirePlatformPermission('schools:read'), getInquiries);
 router.patch(
   '/inquiries/:inquiryId/status',
   requirePlatformPermission('verification:write'),
@@ -150,7 +150,7 @@ router.post(
 );
 
 router.post('/applications', requirePlatformPermission('verification:write'), postApplication);
-router.get('/applications/:inquiryId', getApplicationDetails);
+router.get('/applications/:inquiryId', requirePlatformPermission('schools:read'), getApplicationDetails);
 router.patch(
   '/applications/:inquiryId',
   requirePlatformPermission('verification:write'),
@@ -216,9 +216,9 @@ router.patch(
   requirePlatformPermission('schools:write'),
   patchSchoolAccountManager
 );
-router.get('/schools/:schoolId/audit-logs', getSchoolAuditLogs);
+router.get('/schools/:schoolId/audit-logs', requirePlatformPermission('security:read'), getSchoolAuditLogs);
 router.get('/schools/:schoolId/export', requirePlatformPermission('schools:read'), getSchoolExport);
-router.get('/schools/:schoolId/admins/governance', getSchoolGovernance);
+router.get('/schools/:schoolId/admins/governance', requirePlatformPermission('schools:read'), getSchoolGovernance);
 router.post(
   '/schools/:schoolId/admins',
   requirePlatformPermission('schools:write'),
@@ -255,14 +255,14 @@ router.post(
   requirePlatformPermission('licenses:write'),
   postSchoolLicenseLifecycle
 );
-router.get('/schools/:schoolId/license/history', getLicenseHistory);
+router.get('/schools/:schoolId/license/history', requirePlatformPermission('schools:read'), getLicenseHistory);
 router.patch(
   '/schools/:schoolId/modules/:moduleCode',
   requirePlatformPermission('modules:write'),
   patchSchoolModuleOverride
 );
-router.get('/schools/:schoolId/usage', getUsage);
-router.post('/schools/:schoolId/usage/snapshot', postUsageSnapshot);
+router.get('/schools/:schoolId/usage', requirePlatformPermission('schools:read'), getUsage);
+router.post('/schools/:schoolId/usage/snapshot', requirePlatformPermission('support:read'), postUsageSnapshot);
 router.get('/schools/:schoolId/purchases', requirePlatformPermission('billing:read'), getSchoolPurchases);
 router.post('/schools/:schoolId/purchases', requirePlatformPermission('billing:write'), postSchoolPurchase);
 router.get('/schools/:schoolId/support-view', requirePlatformPermission('support:read'), getAuditedSupportView);
@@ -275,7 +275,7 @@ router.post('/tickets', requirePlatformPermission('support:write'), postTicket);
 router.patch('/tickets/:ticketId', requirePlatformPermission('support:write'), patchTicket);
 router.get('/tickets/:ticketId/messages', requirePlatformPermission('support:read'), getTicketMessages);
 router.post('/tickets/:ticketId/messages', requirePlatformPermission('support:write'), postTicketMessage);
-router.get('/announcements', getAnnouncements);
+router.get('/announcements', requirePlatformPermission('schools:read'), getAnnouncements);
 router.post('/announcements', requirePlatformPermission('announcements:write'), postAnnouncement);
 router.patch(
   '/announcements/:announcementId',

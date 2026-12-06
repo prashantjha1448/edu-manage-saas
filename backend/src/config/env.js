@@ -18,4 +18,15 @@ export const validateEnv = (env = process.env) => {
   if (env.NODE_ENV === 'production' && env.ALLOW_DEV_PLATFORM_2FA_BYPASS === 'true') {
     throw new Error('ALLOW_DEV_PLATFORM_2FA_BYPASS cannot be enabled in production');
   }
+
+  if (
+    env.NODE_ENV === 'production' &&
+    ((env.PLATFORM_JWT_SECRET && env.PLATFORM_JWT_SECRET === env.JWT_ACCESS_SECRET) ||
+      (env.PLATFORM_JWT_REFRESH_SECRET &&
+        env.PLATFORM_JWT_REFRESH_SECRET === env.JWT_REFRESH_SECRET))
+  ) {
+    throw new Error(
+      'PLATFORM_JWT_SECRET and PLATFORM_JWT_REFRESH_SECRET must be distinct from school JWT secrets in production'
+    );
+  }
 };

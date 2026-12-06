@@ -295,15 +295,22 @@ export const verifyPlatformAdmin2fa = async (
   deps = defaultDeps
 ) => {
   const decoded = verifyPlatformMfaToken(mfaToken);
+  const lockout = deps.loginLockout || loginLockout;
+  const lockoutKey = `mfa:platform:${decoded.platformAdminId}`;
+  await lockout.assertNotLocked(lockoutKey);
+
   const admin = await deps.findPlatformAdminById(decoded.platformAdminId);
   if (!admin || !admin.is_active || !admin.totp_secret) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Platform admin 2FA verification failed');
   }
 
   const ok = verifyTotpCode({ secret: admin.totp_secret, code: totpCode });
   if (!ok) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Invalid TOTP verification code');
   }
+  await lockout.clearFailures(lockoutKey);
 
   await deps.updatePlatformAdminLastLogin(admin.id);
   const { accessToken, refreshToken } = await issuePlatformTokens(

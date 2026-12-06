@@ -505,13 +505,20 @@ export const verifySchoolAdminWeb2fa = async (
   deps = defaultAuthDeps
 ) => {
   const decoded = verifySchoolAdminMfaToken(mfaToken);
+  const lockout = deps.loginLockout || loginLockout;
+  const lockoutKey = `mfa:school:${decoded.userId}`;
+  await lockout.assertNotLocked(lockoutKey);
+
   const user = await deps.findUserById(decoded.userId);
   if (!user || !user.is_active || !user.totp_secret) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'School admin 2FA verification failed');
   }
   if (!verifyTotpCode({ secret: user.totp_secret, code: totpCode })) {
+    await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Invalid 6-digit TOTP authenticator code');
   }
+  await lockout.clearFailures(lockoutKey);
 
   await (deps.saveUserTotpEnrollment || saveUserTotpEnrollment)({
     userId: user.id,
