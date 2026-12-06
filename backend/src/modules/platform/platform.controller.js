@@ -26,6 +26,7 @@ import {
   listPurchasesQuerySchema,
   listTicketsQuerySchema,
   planParamSchema,
+  platformEmailOtpSchema,
   platformLoginSchema,
   platformVerify2faSchema,
   provisionInquirySchema,
@@ -114,6 +115,7 @@ import {
   recoverSchoolAdmin2fa,
   refreshPlatformSession,
   registerPrivateDocument,
+  requestPlatformEmailOtp,
   resetPlatformStaff2fa,
   resolvePrivateDocumentDownload,
   reviewPrivateDocument,
@@ -168,6 +170,12 @@ export const platformLogin = async (req, res) => {
   }
 
   return res.status(200).json({ success: true, data: result });
+};
+
+export const postPlatformEmailOtp = async (req, res) => {
+  const body = platformEmailOtpSchema.parse(req.body);
+  const data = await requestPlatformEmailOtp(body);
+  res.status(200).json({ success: true, data });
 };
 
 export const platformVerify2fa = async (req, res) => {

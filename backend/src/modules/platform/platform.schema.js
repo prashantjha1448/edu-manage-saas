@@ -18,13 +18,27 @@ export const platformLoginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-export const platformVerify2faSchema = z.object({
+export const platformEmailOtpSchema = z.object({
   mfaToken: z.string().min(1, 'MFA challenge token is required'),
-  totpCode: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'TOTP code must be 6 digits'),
 });
+
+export const platformVerify2faSchema = z
+  .object({
+    mfaToken: z.string().min(1, 'MFA challenge token is required'),
+    totpCode: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'TOTP code must be 6 digits')
+      .optional(),
+    emailOtp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Email OTP code must be 6 digits')
+      .optional(),
+  })
+  .refine((d) => Boolean(d.totpCode || d.emailOtp), {
+    message: 'Either totpCode or emailOtp is required',
+  });
 
 export const createInquirySchema = z.object({
   schoolName: z.string().trim().min(2).max(150),

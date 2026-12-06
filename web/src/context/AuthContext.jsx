@@ -104,13 +104,22 @@ export function AuthProvider({ children }) {
     [finalizeSession]
   );
 
+  const requestAdminEmailOtp = useCallback(async ({ mfaToken }) => {
+    const res = await apiRequest('/auth/admin/email-otp', {
+      method: 'POST',
+      body: JSON.stringify({ mfaToken }),
+    });
+    return res?.data;
+  }, []);
+
   const verifyAdmin2fa = useCallback(
-    async ({ mfaToken, totpCode, expectedSchoolId }) => {
+    async ({ mfaToken, totpCode, emailOtp, expectedSchoolId }) => {
       const res = await apiRequest('/auth/admin/verify-2fa', {
         method: 'POST',
         body: JSON.stringify({
           mfaToken,
-          totpCode: totpCode.trim(),
+          ...(totpCode ? { totpCode: totpCode.trim() } : {}),
+          ...(emailOtp ? { emailOtp: emailOtp.trim() } : {}),
         }),
       });
       return finalizeSession(res?.data, expectedSchoolId);
@@ -153,6 +162,7 @@ export function AuthProvider({ children }) {
         loading,
         isAuthenticated: Boolean(user && activeSchoolId),
         login,
+        requestAdminEmailOtp,
         verifyAdmin2fa,
         completeInviteSession,
         logout,

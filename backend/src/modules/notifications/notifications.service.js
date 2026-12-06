@@ -1,6 +1,7 @@
 import { pool } from '../../config/db.js';
 import { isMongoReady } from '../../config/mongo.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { escapeHtml, sendBulkEmailsBatched } from '../../utils/mailer.js';
 import { NotificationModel, SocialPostModel } from './notifications.model.js';
 
 const defaultDeps = {
@@ -25,6 +26,21 @@ const defaultDeps = {
     );
     return rows.map((r) => r.user_id);
   },
+  findSchoolUserEmailsByRoles: async (schoolId, targetRoles) => {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT LOWER(u.email) AS email
+       FROM user_school_roles usr
+       JOIN users u ON u.id = usr.user_id
+       WHERE usr.school_id = $1
+         AND usr.is_active = TRUE
+         AND u.is_active = TRUE
+         AND u.email IS NOT NULL
+         AND ($2::text[] IS NULL OR usr.role = ANY($2::text[]))`,
+      [schoolId, targetRoles && targetRoles.length > 0 ? targetRoles : null]
+    );
+    return rows.map((r) => r.email);
+  },
+  sendBulkEmailsBatched,
   createPost: (doc) => SocialPostModel.create(doc),
   findPosts: (filter, limit) =>
     SocialPostModel.find(filter).sort({ createdAt: -1 }).limit(limit).lean(),
@@ -88,7 +104,24 @@ export const broadcastSchoolNotification = async (
   }));
 
   await deps.createNotificationsMany(docs);
-  return { sentCount: docs.length };
+
+  let emailSummary = null;
+  if (channel === 'email' && deps.findSchoolUserEmailsByRoles) {
+    const emails = await deps.findSchoolUserEmailsByRoles(schoolId, targetRoles);
+    const cleanTitle = title.trim();
+    const cleanBody = body.trim();
+    emailSummary = await (deps.sendBulkEmailsBatched || sendBulkEmailsBatched)({
+      recipients: emails,
+      subject: cleanTitle,
+      text: cleanBody,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;padding:20px;border:1px solid #e5e7eb;border-radius:10px;"><h2 style="margin:0 0 8px;">${escapeHtml(cleanTitle)}</h2><p style="margin:0;color:#374151;white-space:pre-line;">${escapeHtml(cleanBody)}</p></div>`,
+    });
+  }
+
+  return {
+    sentCount: docs.length,
+    ...(emailSummary && { emailSummary }),
+  };
 };
 
 export const createFeedPost = async (

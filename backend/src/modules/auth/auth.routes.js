@@ -10,6 +10,7 @@ import {
   mobileLogin,
   mobileVerify2fa,
   postAcceptAdminInvite,
+  postAdminEmailOtp,
   postPasswordResetConfirm,
   postPasswordResetRequest,
   refresh,
@@ -26,6 +27,7 @@ const loginRateLimiter = createRateLimiter({
 });
 
 router.post('/login', loginRateLimiter, login);
+router.post('/admin/email-otp', loginRateLimiter, postAdminEmailOtp);
 router.post('/admin/verify-2fa', loginRateLimiter, verifyAdmin2fa);
 router.get('/admin-invite/:token', loginRateLimiter, getAdminInvite);
 router.post('/admin-invite/accept', loginRateLimiter, postAcceptAdminInvite);

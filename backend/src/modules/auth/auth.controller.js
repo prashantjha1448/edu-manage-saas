@@ -1,5 +1,6 @@
 import {
   acceptAdminInviteSchema,
+  adminEmailOtpSchema,
   adminVerify2faSchema,
   confirmPasswordResetSchema,
   loginSchema,
@@ -16,6 +17,7 @@ import {
   loginWithPassword,
   logoutUser,
   refreshSession,
+  requestSchoolAdminEmailOtp,
   requestSelfPasswordReset,
   verifyMobileLogin2fa,
   verifySchoolAdminWeb2fa,
@@ -137,6 +139,12 @@ export const meContexts = async (req, res) => {
     success: true,
     data,
   });
+};
+
+export const postAdminEmailOtp = async (req, res) => {
+  const payload = adminEmailOtpSchema.parse(req.body);
+  const data = await requestSchoolAdminEmailOtp(payload);
+  res.status(200).json({ success: true, data });
 };
 
 export const verifyAdmin2fa = async (req, res) => {

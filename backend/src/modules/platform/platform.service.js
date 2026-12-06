@@ -11,6 +11,16 @@ import {
   verifyLocalPrivateDocumentToken,
 } from '../../utils/cloudinary.js';
 import { normalizeEmail, normalizePhone } from '../../utils/identifier.js';
+import { logger } from '../../utils/logger.js';
+import {
+  sendAdminInviteEmail,
+  sendRenewalReminderEmail,
+} from '../../utils/mailer.js';
+import {
+  consumeVerifiedOtp,
+  issueOtp,
+  verifyOtpBeforeConsume,
+} from '../otp/otp.service.js';
 import {
   signPlatformAccessToken,
   signPlatformMfaToken,
@@ -195,6 +205,11 @@ const defaultDeps = {
   getSecurityAuditOverview,
   getPlatformSettings,
   updatePlatformSettingsTx,
+  issueOtp,
+  verifyOtpBeforeConsume,
+  consumeVerifiedOtp,
+  sendAdminInviteEmail,
+  sendRenewalReminderEmail,
   invalidateCache,
   loginLockout,
 };
@@ -290,8 +305,38 @@ export const loginPlatformAdminWithPassword = async (
   };
 };
 
+const maskPlatformEmail = (email) => {
+  const str = String(email || '').trim();
+  const [local, domain] = str.split('@');
+  if (!domain) return '***';
+  return `${local.slice(0, Math.min(2, local.length))}***@${domain}`;
+};
+
+export const requestPlatformEmailOtp = async ({ mfaToken }, deps = defaultDeps) => {
+  const decoded = verifyPlatformMfaToken(mfaToken);
+  const admin = await deps.findPlatformAdminById(decoded.platformAdminId);
+  if (!admin || !admin.is_active || !admin.email) {
+    throw new ApiError(401, 'Platform admin account not eligible for email OTP');
+  }
+
+  const otpResult = await (deps.issueOtp || issueOtp)({
+    identifier: admin.email,
+    purpose: 'platform_login_2fa',
+    recipientName: admin.name,
+    deliveryEmail: admin.email,
+  });
+
+  return {
+    sent: true,
+    maskedEmail: maskPlatformEmail(admin.email),
+    expiresInSeconds: otpResult.expiresInSeconds,
+    emailDelivery: otpResult.emailDelivery,
+    ...(otpResult.devOtp && { devOtp: otpResult.devOtp }),
+  };
+};
+
 export const verifyPlatformAdmin2fa = async (
-  { mfaToken, totpCode, userAgent, ipAddress },
+  { mfaToken, totpCode, emailOtp, userAgent, ipAddress },
   deps = defaultDeps
 ) => {
   const decoded = verifyPlatformMfaToken(mfaToken);
@@ -300,15 +345,28 @@ export const verifyPlatformAdmin2fa = async (
   await lockout.assertNotLocked(lockoutKey);
 
   const admin = await deps.findPlatformAdminById(decoded.platformAdminId);
-  if (!admin || !admin.is_active || !admin.totp_secret) {
+  if (!admin || !admin.is_active) {
     await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'Platform admin 2FA verification failed');
   }
 
-  const ok = verifyTotpCode({ secret: admin.totp_secret, code: totpCode });
-  if (!ok) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid TOTP verification code');
+  if (emailOtp) {
+    try {
+      const otpId = await (deps.verifyOtpBeforeConsume || verifyOtpBeforeConsume)({
+        identifier: admin.email,
+        purpose: 'platform_login_2fa',
+        otp: emailOtp,
+      });
+      await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
+    } catch (err) {
+      await lockout.recordFailure(lockoutKey);
+      throw err;
+    }
+  } else {
+    if (!admin.totp_secret || !verifyTotpCode({ secret: admin.totp_secret, code: totpCode })) {
+      await lockout.recordFailure(lockoutKey);
+      throw new ApiError(401, 'Invalid TOTP verification code');
+    }
   }
   await lockout.clearFailures(lockoutKey);
 
@@ -402,8 +460,36 @@ export const listSchoolInquiries = async (filters, deps = defaultDeps) =>
 export const markInquiryStatus = async (params, deps = defaultDeps) =>
   deps.updateSchoolInquiryStatus(params);
 
+const dispatchInviteEmailSafely = async (result, deps = defaultDeps) => {
+  if (!result?.inviteToken || !result?.invitation?.email) {
+    return result;
+  }
+  const webBase = (process.env.CLIENT_URL || 'http://localhost:5173')
+    .split(',')[0]
+    .trim()
+    .replace(/\/$/, '');
+  const inviteUrl = `${webBase}/admin-invite/${result.inviteToken}`;
+  try {
+    const emailDelivery = await (deps.sendAdminInviteEmail || sendAdminInviteEmail)({
+      to: result.invitation.email,
+      adminName: result.invitation.name || 'School Administrator',
+      schoolName: result.school?.name || 'School',
+      schoolCode: result.school?.code || '',
+      inviteUrl,
+      expiresHours: 48,
+    });
+    return { ...result, emailDelivery };
+  } catch (err) {
+    logger.warn('[Platform] Admin invite email delivery failed', {
+      schoolId: result.school?.id,
+      error: err.message,
+    });
+    return { ...result, emailDelivery: { sent: false, error: err.message } };
+  }
+};
+
 export const provisionSchoolFromInquiry = async (params, deps = defaultDeps) => {
-  return deps.provisionSchoolFromInquiryTx({
+  const result = await deps.provisionSchoolFromInquiryTx({
     inquiryId: params.inquiryId,
     schoolCode: params.schoolCode,
     slug: params.slug,
@@ -418,6 +504,7 @@ export const provisionSchoolFromInquiry = async (params, deps = defaultDeps) => 
     reviewerPlatformAdminId: params.reviewerPlatformAdminId,
     ipAddress: params.ipAddress,
   });
+  return dispatchInviteEmailSafely(result, deps);
 };
 
 export const listPlans = async (deps = defaultDeps) => deps.findActivePlans();
@@ -426,7 +513,7 @@ export const createSchoolForPlatform = async (params, deps = defaultDeps) => {
   if (params.startsAt && params.endsAt && new Date(params.endsAt) <= new Date(params.startsAt)) {
     throw new ApiError(400, 'endsAt must be after startsAt');
   }
-  return deps.createPlatformSchoolTx({
+  const result = await deps.createPlatformSchoolTx({
     schoolName: params.schoolName.trim(),
     schoolCode: params.schoolCode.trim().toUpperCase(),
     slug: params.slug.trim().toLowerCase(),
@@ -444,10 +531,11 @@ export const createSchoolForPlatform = async (params, deps = defaultDeps) => {
     platformAdminId: params.platformAdminId,
     ipAddress: params.ipAddress,
   });
+  return dispatchInviteEmailSafely(result, deps);
 };
 
 export const createAdminForSchool = async (params, deps = defaultDeps) => {
-  return deps.issueSchoolAdminInviteTx({
+  const result = await deps.issueSchoolAdminInviteTx({
     schoolId: params.schoolId,
     name: params.name.trim(),
     email: normalizeEmail(params.email),
@@ -457,6 +545,7 @@ export const createAdminForSchool = async (params, deps = defaultDeps) => {
     platformAdminId: params.platformAdminId,
     ipAddress: params.ipAddress,
   });
+  return dispatchInviteEmailSafely(result, deps);
 };
 
 export const assignOrUpdateSchoolLicense = async (params, deps = defaultDeps) => {
@@ -797,11 +886,12 @@ export const completeVerifiedApplication = async (params, deps = defaultDeps) =>
   if (params.startsAt && params.endsAt && new Date(params.endsAt) <= new Date(params.startsAt)) {
     throw new ApiError(400, 'endsAt must be after startsAt');
   }
-  return deps.completeVerifiedApplicationStep3Tx({
+  const result = await deps.completeVerifiedApplicationStep3Tx({
     ...params,
     adminEmail: normalizeEmail(params.adminEmail),
     adminPhone: params.adminPhone ? normalizePhone(params.adminPhone) : null,
   });
+  return dispatchInviteEmailSafely(result, deps);
 };
 
 export const listConfigurablePlans = async (deps = defaultDeps) =>
@@ -837,8 +927,26 @@ export const getSchoolLicenseHistory = async (schoolId, deps = defaultDeps) =>
 export const getRenewalRemindersOverview = async (deps = defaultDeps) =>
   deps.findRenewalRemindersOverview();
 
-export const dispatchRenewalReminders = async (params, deps = defaultDeps) =>
-  deps.dispatchDueRenewalRemindersTx(params);
+export const dispatchRenewalReminders = async (params, deps = defaultDeps) => {
+  const result = await deps.dispatchDueRenewalRemindersTx(params);
+  const sendReminderFn = deps.sendRenewalReminderEmail || sendRenewalReminderEmail;
+  if (Array.isArray(result?.dispatched) && result.dispatched.length > 0) {
+    await Promise.allSettled(
+      result.dispatched
+        .filter((r) => r.recipient_email && String(r.recipient_email).includes('@'))
+        .map((r) =>
+          sendReminderFn({
+            to: r.recipient_email,
+            schoolName: r.school_name || `School #${r.school_id}`,
+            schoolCode: r.school_code || '',
+            licenseEndsAt: r.license_ends_at,
+            windowDays: r.reminder_window_days,
+          })
+        )
+    );
+  }
+  return result;
+};
 
 export const getSchoolAdminGovernance = async (schoolId, deps = defaultDeps) =>
   deps.findSchoolAdminGovernanceOverview(schoolId);

@@ -14,13 +14,27 @@ export const mobileVerify2faSchema = z.object({
     .regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
 });
 
-export const adminVerify2faSchema = z.object({
+export const adminEmailOtpSchema = z.object({
   mfaToken: z.string().min(1, 'MFA challenge token is required'),
-  totpCode: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'TOTP verification code must be 6 digits'),
 });
+
+export const adminVerify2faSchema = z
+  .object({
+    mfaToken: z.string().min(1, 'MFA challenge token is required'),
+    totpCode: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'TOTP verification code must be 6 digits')
+      .optional(),
+    emailOtp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Email OTP code must be 6 digits')
+      .optional(),
+  })
+  .refine((d) => Boolean(d.totpCode || d.emailOtp), {
+    message: 'Either totpCode or emailOtp is required',
+  });
 
 export const acceptAdminInviteSchema = z
   .object({

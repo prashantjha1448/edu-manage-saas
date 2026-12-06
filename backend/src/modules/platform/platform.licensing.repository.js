@@ -744,6 +744,7 @@ export const dispatchDueRenewalRemindersTx = async ({ platformAdminId, ipAddress
     await client.query('BEGIN');
     const candidates = await client.query(
       `SELECT sl.id AS license_id, sl.school_id, sl.ends_at,
+              s.name AS school_name, s.code AS school_code,
               COALESCE(s.billing_contact_email, s.email) AS recipient_email
        FROM school_licenses sl
        JOIN schools s ON s.id = sl.school_id
@@ -774,7 +775,11 @@ export const dispatchDueRenewalRemindersTx = async ({ platformAdminId, ipAddress
         ]
       );
       if (ins.rows[0]) {
-        dispatched.push(ins.rows[0]);
+        dispatched.push({
+          ...ins.rows[0],
+          school_name: row.school_name,
+          school_code: row.school_code,
+        });
       }
     }
 

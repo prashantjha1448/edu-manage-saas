@@ -2,7 +2,9 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { ApiError } from '../../utils/ApiError.js';
 import { detectIdentifierType } from '../../utils/identifier.js';
+import { logger } from '../../utils/logger.js';
 import { loginLockout } from '../../utils/loginLockout.js';
+import { sendPasswordResetEmail } from '../../utils/mailer.js';
 import {
   signAccessToken,
   signMobile2faToken,
@@ -247,6 +249,8 @@ export const initiateMobileLoginWith2fa = async (
   const otpResult = await (deps.issueOtp || issueOtp)({
     identifier: mfaIdentifier,
     purpose: 'mobile_login_2fa',
+    recipientName: user.name,
+    deliveryEmail: user.email || null,
   });
   const mfaToken = signMobile2faToken({
     userId: user.id,
@@ -257,8 +261,9 @@ export const initiateMobileLoginWith2fa = async (
   return {
     requires2fa: true,
     mfaToken,
-    channel: user.phone ? 'phone' : 'email',
+    channel: mfaIdentifier.includes('@') ? 'email' : 'phone',
     expiresInSeconds: otpResult.expiresInSeconds,
+    ...(otpResult.emailDelivery && { emailDelivery: otpResult.emailDelivery }),
     ...(otpResult.devOtp && { devOtp: otpResult.devOtp }),
   };
 };
@@ -500,8 +505,42 @@ export const getMyContexts = async (
   };
 };
 
+const maskEmail = (email) => {
+  const str = String(email || '').trim();
+  const [local, domain] = str.split('@');
+  if (!domain) return '***';
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}***@${domain}`;
+};
+
+export const requestSchoolAdminEmailOtp = async (
+  { mfaToken },
+  deps = defaultAuthDeps
+) => {
+  const decoded = verifySchoolAdminMfaToken(mfaToken);
+  const user = await deps.findUserById(decoded.userId);
+  if (!user || !user.is_active || !user.email) {
+    throw new ApiError(400, 'No verified email address on this school admin account');
+  }
+
+  const otpResult = await (deps.issueOtp || issueOtp)({
+    identifier: user.email,
+    purpose: 'school_admin_login_2fa',
+    recipientName: user.name,
+    deliveryEmail: user.email,
+  });
+
+  return {
+    sent: true,
+    maskedEmail: maskEmail(user.email),
+    expiresInSeconds: otpResult.expiresInSeconds,
+    emailDelivery: otpResult.emailDelivery,
+    ...(otpResult.devOtp && { devOtp: otpResult.devOtp }),
+  };
+};
+
 export const verifySchoolAdminWeb2fa = async (
-  { mfaToken, totpCode, userAgent, ipAddress },
+  { mfaToken, totpCode, emailOtp, userAgent, ipAddress },
   deps = defaultAuthDeps
 ) => {
   const decoded = verifySchoolAdminMfaToken(mfaToken);
@@ -510,20 +549,38 @@ export const verifySchoolAdminWeb2fa = async (
   await lockout.assertNotLocked(lockoutKey);
 
   const user = await deps.findUserById(decoded.userId);
-  if (!user || !user.is_active || !user.totp_secret) {
+  if (!user || !user.is_active) {
     await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'School admin 2FA verification failed');
   }
-  if (!verifyTotpCode({ secret: user.totp_secret, code: totpCode })) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid 6-digit TOTP authenticator code');
+
+  if (emailOtp) {
+    if (!user.email) {
+      await lockout.recordFailure(lockoutKey);
+      throw new ApiError(401, 'Email OTP verification unavailable for this user');
+    }
+    try {
+      const otpId = await (deps.verifyOtpBeforeConsume || verifyOtpBeforeConsume)({
+        identifier: user.email,
+        purpose: 'school_admin_login_2fa',
+        otp: emailOtp,
+      });
+      await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
+    } catch (err) {
+      await lockout.recordFailure(lockoutKey);
+      throw err;
+    }
+  } else {
+    if (!user.totp_secret || !verifyTotpCode({ secret: user.totp_secret, code: totpCode })) {
+      await lockout.recordFailure(lockoutKey);
+      throw new ApiError(401, 'Invalid 6-digit TOTP authenticator code');
+    }
+    await (deps.saveUserTotpEnrollment || saveUserTotpEnrollment)({
+      userId: user.id,
+      activate: true,
+    });
   }
   await lockout.clearFailures(lockoutKey);
-
-  await (deps.saveUserTotpEnrollment || saveUserTotpEnrollment)({
-    userId: user.id,
-    activate: true,
-  });
 
   const roles = await deps.findUserSchoolRoles(user.id);
   const { accessToken, refreshToken } = await issueSessionTokens(
@@ -652,9 +709,24 @@ export const requestSelfPasswordReset = async (
     ipAddress,
   });
 
+  const webBase = (process.env.CLIENT_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
+  const resetUrl = `${webBase}/reset-password?token=${encodeURIComponent(rawResetToken)}`;
+  let emailDelivery = { sent: false, mode: 'console' };
+  try {
+    emailDelivery = await (deps.sendPasswordResetEmail || sendPasswordResetEmail)({
+      to: user.email,
+      recipientName: user.name,
+      resetUrl,
+      expiresMinutes: 30,
+    });
+  } catch (err) {
+    logger.warn('[PasswordReset] Email delivery failed', { error: err.message });
+  }
+
   return {
     accepted: true,
     message: 'If an active account exists for this email, password reset instructions have been issued.',
+    emailDelivery,
     ...(process.env.NODE_ENV !== 'production' && { devResetToken: rawResetToken }),
   };
 };

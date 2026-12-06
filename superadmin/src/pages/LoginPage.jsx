@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import {
   formatApiError,
   useLoginPlatformMutation,
+  useSendPlatformEmailOtpMutation,
   useVerifyPlatform2faMutation,
 } from '../store/platformApi.js';
 
@@ -14,19 +15,24 @@ function extractSecretFromUri(uri) {
 
 export default function LoginPage() {
   const [loginPlatform, { isLoading: loginBusy }] = useLoginPlatformMutation();
+  const [sendPlatformEmailOtp, { isLoading: emailOtpBusy }] = useSendPlatformEmailOtpMutation();
   const [verifyPlatform2fa, { isLoading: verifyBusy }] = useVerifyPlatform2faMutation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
+  const [mfaMode, setMfaMode] = useState('totp');
+  const [emailOtpNotice, setEmailOtpNotice] = useState('');
   const [mfaChallenge, setMfaChallenge] = useState(null);
   const [error, setError] = useState('');
 
-  const busy = loginBusy || verifyBusy;
+  const busy = loginBusy || verifyBusy || emailOtpBusy;
 
   async function handlePasswordSubmit(event) {
     event.preventDefault();
     setError('');
+    setEmailOtpNotice('');
+    setMfaMode('totp');
     try {
       const data = await loginPlatform({ email, password }).unwrap();
       if (data?.requires2fa !== false && data?.mfaToken) {
@@ -42,15 +48,33 @@ export default function LoginPage() {
     }
   }
 
+  async function handleSendEmailOtp() {
+    if (!mfaChallenge) return;
+    setError('');
+    setEmailOtpNotice('');
+    try {
+      const res = await sendPlatformEmailOtp({ mfaToken: mfaChallenge.mfaToken }).unwrap();
+      setMfaMode('emailOtp');
+      setTotpCode('');
+      const devHint = res?.devOtp && !res?.emailDelivery?.sent ? ` (Dev console OTP: ${res.devOtp})` : '';
+      setEmailOtpNotice(
+        `6-digit OTP issued for ${res?.maskedEmail || 'your email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.${devHint}`
+      );
+    } catch (err) {
+      setError(formatApiError(err, 'Could not send email OTP.'));
+    }
+  }
+
   async function handleTotpSubmit(event) {
     event.preventDefault();
     if (!mfaChallenge) return;
     setError('');
     try {
-      await verifyPlatform2fa({
-        mfaToken: mfaChallenge.mfaToken,
-        totpCode,
-      }).unwrap();
+      await verifyPlatform2fa(
+        mfaMode === 'emailOtp'
+          ? { mfaToken: mfaChallenge.mfaToken, emailOtp: totpCode }
+          : { mfaToken: mfaChallenge.mfaToken, totpCode }
+      ).unwrap();
     } catch (err) {
       setError(formatApiError(err, 'Invalid 2FA verification code.'));
     }
@@ -127,8 +151,18 @@ export default function LoginPage() {
               </div>
             )}
 
+            {emailOtpNotice && (
+              <div className="sa-banner ok" role="status">
+                {emailOtpNotice}
+              </div>
+            )}
+
             <div className="sa-field">
-              <label htmlFor="sa-totp">6-Digit Authenticator Code</label>
+              <label htmlFor="sa-totp">
+                {mfaMode === 'emailOtp'
+                  ? '6-Digit Email Verification OTP'
+                  : '6-Digit Authenticator Code'}
+              </label>
               <input
                 id="sa-totp"
                 type="text"
@@ -151,8 +185,19 @@ export default function LoginPage() {
                 type="button"
                 className="sa-btn"
                 disabled={busy}
+                onClick={handleSendEmailOtp}
+              >
+                <Mail size={14} aria-hidden="true" />
+                {emailOtpBusy ? 'Sending…' : 'Send OTP to Email'}
+              </button>
+              <button
+                type="button"
+                className="sa-btn"
+                disabled={busy}
                 onClick={() => {
                   setMfaChallenge(null);
+                  setEmailOtpNotice('');
+                  setMfaMode('totp');
                   setError('');
                 }}
               >

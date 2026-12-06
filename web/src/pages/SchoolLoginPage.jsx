@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Lock, School, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock, Mail, School, ShieldCheck } from 'lucide-react';
 import SeoHead from '../components/SeoHead.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTenant } from '../context/TenantContext.jsx';
@@ -9,13 +9,16 @@ export default function SchoolLoginPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { activeSite, resolveSchool } = useTenant();
-  const { login, verifyAdmin2fa, isAuthenticated } = useAuth();
+  const { login, requestAdminEmailOtp, verifyAdmin2fa, isAuthenticated } = useAuth();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [schoolCode, setSchoolCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [mfaMode, setMfaMode] = useState('totp');
+  const [emailOtpNotice, setEmailOtpNotice] = useState('');
+  const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [error, setError] = useState('');
@@ -36,6 +39,8 @@ export default function SchoolLoginPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setEmailOtpNotice('');
+    setMfaMode('totp');
     setSubmitting(true);
     try {
       const result = await login({
@@ -57,17 +62,37 @@ export default function SchoolLoginPage() {
     }
   }
 
+  async function handleSendEmailOtp() {
+    if (!mfaChallenge) return;
+    setError('');
+    setEmailOtpNotice('');
+    setSendingEmailOtp(true);
+    try {
+      const res = await requestAdminEmailOtp({ mfaToken: mfaChallenge.mfaToken });
+      setMfaMode('emailOtp');
+      setTotpCode('');
+      const devHint = res?.devOtp && !res?.emailDelivery?.sent ? ` (Dev console OTP: ${res.devOtp})` : '';
+      setEmailOtpNotice(
+        `6-digit OTP issued for ${res?.maskedEmail || 'registered email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.${devHint}`
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSendingEmailOtp(false);
+    }
+  }
+
   async function handleVerify2fa(e) {
     e.preventDefault();
     if (!mfaChallenge) return;
     setError('');
     setSubmitting(true);
     try {
-      await verifyAdmin2fa({
-        mfaToken: mfaChallenge.mfaToken,
-        totpCode,
-        expectedSchoolId: activeSite?.id,
-      });
+      await verifyAdmin2fa(
+        mfaMode === 'emailOtp'
+          ? { mfaToken: mfaChallenge.mfaToken, emailOtp: totpCode, expectedSchoolId: activeSite?.id }
+          : { mfaToken: mfaChallenge.mfaToken, totpCode, expectedSchoolId: activeSite?.id }
+      );
       navigate('/portal', { replace: true });
     } catch (err) {
       setError(err.message);
@@ -159,8 +184,18 @@ export default function SchoolLoginPage() {
               </div>
             )}
 
+            {emailOtpNotice && (
+              <div className="alert" role="status">
+                {emailOtpNotice}
+              </div>
+            )}
+
             <div className="field">
-              <label htmlFor="login-totp">6-Digit Authenticator Code</label>
+              <label htmlFor="login-totp">
+                {mfaMode === 'emailOtp'
+                  ? '6-Digit Email Verification OTP'
+                  : '6-Digit Authenticator Code'}
+              </label>
               <input
                 id="login-totp"
                 name="totpCode"
@@ -184,9 +219,21 @@ export default function SchoolLoginPage() {
             <button
               type="button"
               className="btn btn-secondary"
+              disabled={submitting || sendingEmailOtp}
+              onClick={handleSendEmailOtp}
+            >
+              <Mail size={15} aria-hidden="true" />
+              {sendingEmailOtp ? 'Sending Email OTP…' : 'Send OTP to Registered Email'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
               disabled={submitting}
               onClick={() => {
                 setMfaChallenge(null);
+                setEmailOtpNotice('');
+                setMfaMode('totp');
                 setTotpCode('');
                 setError('');
               }}

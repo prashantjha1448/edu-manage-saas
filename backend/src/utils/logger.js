@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 
 const SENSITIVE_KEY_PATTERN =
-  /^(password|password_hash|currentPassword|newPassword|token|accessToken|refreshToken|secret|jwt|authorization|cookie|set-cookie|razorpay_signature|webhook_secret|neon_database_url|mongodb_uri|redis_url|cloudinary_api_secret|api_secret)$/i;
+  /^(password|password_hash|currentPassword|newPassword|token|accessToken|refreshToken|secret|jwt|authorization|cookie|set-cookie|razorpay_signature|webhook_secret|neon_database_url|mongodb_uri|redis_url|cloudinary_api_secret|api_secret|smtp_pass|resend_api_key)$/i;
 
 const SECRET_STRING_PATTERNS = [
   /Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi,
@@ -66,4 +66,23 @@ export const requestLogger = (req, res, next) => {
   });
 
   next();
+};
+
+const emitLog = (level, message, meta = {}) => {
+  if (process.env.NODE_ENV === 'test' && process.env.VERBOSE_TEST_LOGS !== '1') {
+    return;
+  }
+  const safeEntry = {
+    level,
+    message: sanitizeLogMessage(message),
+    ...(meta && Object.keys(meta).length > 0 ? { meta: maskSecrets(meta) } : {}),
+  };
+  const writer = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+  writer(JSON.stringify(safeEntry));
+};
+
+export const logger = {
+  info: (message, meta) => emitLog('info', message, meta),
+  warn: (message, meta) => emitLog('warn', message, meta),
+  error: (message, meta) => emitLog('error', message, meta),
 };

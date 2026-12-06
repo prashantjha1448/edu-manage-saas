@@ -110,11 +110,24 @@ export const platformApi = createApi({
       },
     }),
 
+    sendPlatformEmailOtp: builder.mutation({
+      query: ({ mfaToken }) => ({
+        url: '/platform/auth/email-otp',
+        method: 'POST',
+        body: { mfaToken },
+      }),
+      transformResponse: (res) => res?.data,
+    }),
+
     verifyPlatform2fa: builder.mutation({
-      query: ({ mfaToken, totpCode }) => ({
+      query: ({ mfaToken, totpCode, emailOtp }) => ({
         url: '/platform/auth/verify-2fa',
         method: 'POST',
-        body: { mfaToken, totpCode: totpCode.trim() },
+        body: {
+          mfaToken,
+          ...(totpCode ? { totpCode: totpCode.trim() } : {}),
+          ...(emailOtp ? { emailOtp: emailOtp.trim() } : {}),
+        },
       }),
       transformResponse: (res) => res?.data,
       async onQueryStarted(_, { dispatch, queryFulfilled }) {
@@ -685,6 +698,7 @@ export const platformApi = createApi({
 
 export const {
   useLoginPlatformMutation,
+  useSendPlatformEmailOtpMutation,
   useVerifyPlatform2faMutation,
   useLogoutPlatformMutation,
   useGetAnalyticsOverviewQuery,

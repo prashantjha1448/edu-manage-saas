@@ -65,6 +65,8 @@ export const submitOnboardingApplication = async (
   const otpMeta = await deps.issueOtp({
     identifier: otpTarget,
     purpose: 'onboarding',
+    recipientName: applicantName.trim(),
+    deliveryEmail: normalizedEmail,
   });
 
   return {

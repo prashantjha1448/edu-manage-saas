@@ -61,6 +61,7 @@ import {
   postApplicationComplete,
   postDispatchRenewalReminders,
   postPlan,
+  postPlatformEmailOtp,
   postPlatformSchool,
   postPlatformStaff,
   postPrivateDocumentSignature,
@@ -110,6 +111,7 @@ router.post('/inquiries', inquiryLimiter, createInquiry);
 
 // Separate Platform Owner Auth (platform_admins + mandatory TOTP 2FA + separate JWT audience)
 router.post('/auth/login', platformAuthLimiter, platformLogin);
+router.post('/auth/email-otp', platformAuthLimiter, postPlatformEmailOtp);
 router.post('/auth/verify-2fa', platformAuthLimiter, platformVerify2fa);
 router.post('/auth/refresh', platformRefresh);
 router.post('/auth/logout', platformLogout);
