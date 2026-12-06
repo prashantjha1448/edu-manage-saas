@@ -27,6 +27,7 @@ import {
   findPlatformAdminByEmail,
   findPlatformAdminById,
   findPlatformAnalyticsOverview,
+  findPlatformNotifications,
   findPlatformRefreshTokenByHash,
   findSchoolBillingHistory,
   findSchoolFullDetails,
@@ -43,6 +44,7 @@ import {
   revokeAllPlatformRefreshTokens,
   revokePlatformRefreshToken,
   savePlatformRefreshToken,
+  searchPlatformEntities,
   setPlatformAdminTotpSecret,
   updatePlatformAdminLastLogin,
   updateSchoolAccountManager,
@@ -87,7 +89,9 @@ const defaultDeps = {
   findSupportAccessLogs,
   findSupportSchoolReadOnlyView,
   findSupportTickets,
+  findPlatformNotifications,
   recordSchoolPurchaseTx,
+  searchPlatformEntities,
   updateSchoolAccountManager,
   updateSupportTicket,
   invalidateCache,
@@ -465,3 +469,9 @@ export const listSupportTickets = async (filters, deps = defaultDeps) =>
 
 export const modifySupportTicket = async (params, deps = defaultDeps) =>
   deps.updateSupportTicket(params);
+
+export const searchPlatform = async (params, deps = defaultDeps) =>
+  deps.searchPlatformEntities(params);
+
+export const listPlatformNotifications = async (deps = defaultDeps) =>
+  deps.findPlatformNotifications();

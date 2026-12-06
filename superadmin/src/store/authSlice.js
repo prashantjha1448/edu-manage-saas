@@ -41,6 +41,7 @@ const initialState = {
   loading: true,
   activeTab: 'overview',
   selectedSchoolId: '',
+  sidebarCollapsed: false,
 };
 
 const authSlice = createSlice({
@@ -67,6 +68,9 @@ const authSlice = createSlice({
     },
     setSelectedSchoolId(state, action) {
       state.selectedSchoolId = action.payload ? String(action.payload) : '';
+    },
+    toggleSidebar(state) {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
     },
   },
   extraReducers: (builder) => {
@@ -95,6 +99,7 @@ export const {
   clearPlatformSession,
   setActiveTab,
   setSelectedSchoolId,
+  toggleSidebar,
 } = authSlice.actions;
 
 export const selectPlatformAuth = (state) => state.auth;

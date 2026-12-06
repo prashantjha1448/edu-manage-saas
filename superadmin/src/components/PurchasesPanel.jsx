@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CreditCard, Plus, RefreshCw } from 'lucide-react';
+import PaginationControls from './PaginationControls.jsx';
 import {
   formatApiError,
   useGetPurchasesQuery,
@@ -17,6 +18,7 @@ import {
 export default function PurchasesPanel({ schools, plans }) {
   const [schoolFilter, setSchoolFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -77,6 +79,9 @@ export default function PurchasesPanel({ schools, plans }) {
       setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
+
+  const PAGE_SIZE = 15;
+  const pagedPurchases = purchases.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
     <section aria-label="Billing, Purchases and Next Due">
@@ -215,14 +220,14 @@ export default function PurchasesPanel({ schools, plans }) {
               </tr>
             </thead>
             <tbody>
-              {purchases.length === 0 ? (
+              {pagedPurchases.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="sa-muted">
                     {isFetching ? 'Loading purchases…' : 'No purchase history recorded yet.'}
                   </td>
                 </tr>
               ) : (
-                purchases.map((p) => (
+                pagedPurchases.map((p) => (
                   <tr key={p.id}>
                     <td className="sa-mono">{p.invoice_number}</td>
                     <td>
@@ -242,6 +247,12 @@ export default function PurchasesPanel({ schools, plans }) {
             </tbody>
           </table>
         </div>
+        <PaginationControls
+          totalItems={purchases.length}
+          page={page}
+          pageSize={PAGE_SIZE}
+          onPageChange={setPage}
+        />
       </div>
     </section>
   );

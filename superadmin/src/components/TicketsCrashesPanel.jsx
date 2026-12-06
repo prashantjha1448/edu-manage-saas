@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Activity, Plus, RefreshCw, Ticket } from 'lucide-react';
+import ConfirmDialog from './ConfirmDialog.jsx';
+import PaginationControls from './PaginationControls.jsx';
 import {
   formatApiError,
   useCreateTicketMutation,
@@ -13,6 +15,8 @@ export default function TicketsCrashesPanel({ schools }) {
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [ticketSchoolFilter, setTicketSchoolFilter] = useState('');
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketConfirm, setTicketConfirm] = useState(null);
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -76,12 +80,16 @@ export default function TicketsCrashesPanel({ schools }) {
     }
   }
 
-  async function handleTicketAction(ticket, nextStatus) {
-    const note =
-      nextStatus === 'resolved' || nextStatus === 'closed'
-        ? window.prompt(`Resolution notes for ${ticket.ticket_code}:`, ticket.resolution_notes || 'Issue resolved and verified.')
-        : undefined;
-    if (note === null) return;
+  function handleTicketAction(ticket, nextStatus) {
+    if (nextStatus === 'resolved' || nextStatus === 'closed') {
+      setTicketConfirm({ ticket, nextStatus });
+      return;
+    }
+    applyTicketStatus(ticket, nextStatus, undefined);
+  }
+
+  async function applyTicketStatus(ticket, nextStatus, note) {
+    setTicketConfirm(null);
     setBanner(null);
     try {
       await updateTicket({
@@ -94,6 +102,9 @@ export default function TicketsCrashesPanel({ schools }) {
       setBanner({ type: 'error', text: formatApiError(err) });
     }
   }
+
+  const PAGE_SIZE = 12;
+  const pagedTickets = tickets.slice((ticketPage - 1) * PAGE_SIZE, ticketPage * PAGE_SIZE);
 
   return (
     <section aria-label="Support Tickets and Software Crash Monitor">
@@ -240,14 +251,14 @@ export default function TicketsCrashesPanel({ schools }) {
               </tr>
             </thead>
             <tbody>
-              {tickets.length === 0 ? (
+              {pagedTickets.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="sa-muted">
                     {loadingTickets ? 'Loading tickets…' : 'No support tickets match the filters.'}
                   </td>
                 </tr>
               ) : (
-                tickets.map((t) => (
+                pagedTickets.map((t) => (
                   <tr key={t.id}>
                     <td>
                       <strong className="sa-mono">{t.ticket_code}</strong>
@@ -294,7 +305,31 @@ export default function TicketsCrashesPanel({ schools }) {
             </tbody>
           </table>
         </div>
+        <PaginationControls
+          totalItems={tickets.length}
+          page={ticketPage}
+          pageSize={PAGE_SIZE}
+          onPageChange={setTicketPage}
+        />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(ticketConfirm)}
+        title={
+          ticketConfirm
+            ? `Mark ticket ${ticketConfirm.ticket.ticket_code} as ${ticketConfirm.nextStatus}?`
+            : ''
+        }
+        description={ticketConfirm?.ticket?.subject || ''}
+        confirmLabel={`Confirm ${ticketConfirm?.nextStatus || ''}`}
+        tone="primary"
+        withReason
+        reasonLabel="Resolution Notes"
+        defaultReason={ticketConfirm?.ticket?.resolution_notes || 'Issue resolved and verified.'}
+        minReasonLength={3}
+        onConfirm={(note) => applyTicketStatus(ticketConfirm.ticket, ticketConfirm.nextStatus, note)}
+        onCancel={() => setTicketConfirm(null)}
+      />
 
       <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>

@@ -20,6 +20,8 @@ import {
   toIsoOrUndefined,
   toLocalInputValue,
 } from '../utils/formatters.js';
+import ConfirmDialog from './ConfirmDialog.jsx';
+import PaginationControls from './PaginationControls.jsx';
 import SchoolDetailPanel from './SchoolDetailPanel.jsx';
 
 const LICENSE_STATUSES = ['active', 'grace', 'limited', 'expired', 'locked'];
@@ -64,6 +66,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const [banner, setBanner] = useState(null);
   const [detailSchoolId, setDetailSchoolId] = useState(selectedSchoolId || '');
   const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const [statusConfirm, setStatusConfirm] = useState(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createForm, setCreateForm] = useState({
     schoolName: '',
@@ -184,12 +188,14 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
     }
   }
 
-  async function handleQuickStatus(school, nextStatus) {
-    const reason = window.prompt(
-      `Reason to mark "${school.name}" as ${nextStatus.toUpperCase()} (min 3 chars):`,
-      nextStatus === 'locked' ? 'Overdue subscription invoice' : 'Manual owner adjustment',
-    );
-    if (reason === null) return;
+  function handleQuickStatus(school, nextStatus) {
+    setStatusConfirm({ school, nextStatus });
+  }
+
+  async function confirmQuickStatus(reason) {
+    if (!statusConfirm) return;
+    const { school, nextStatus } = statusConfirm;
+    setStatusConfirm(null);
     setBanner(null);
     try {
       await patchLicenseStatus({
@@ -243,6 +249,10 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
       .filter(Boolean)
       .some((val) => String(val).toLowerCase().includes(q));
   });
+
+  const PAGE_SIZE = 10;
+  const totalFiltered = filteredSchools.length;
+  const pagedSchools = filteredSchools.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   if (detailSchoolId) {
     return (
@@ -399,14 +409,14 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               </tr>
             </thead>
             <tbody>
-              {filteredSchools.length === 0 ? (
+              {pagedSchools.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="sa-muted">
                     {loading ? 'Loading schools…' : 'No matching tenant schools found.'}
                   </td>
                 </tr>
               ) : (
-                filteredSchools.map((school) => {
+                pagedSchools.map((school) => {
                   const enabledFeatures = extractFeatureEntries(school.feature_flags).filter((f) => f.enabled);
                   return (
                     <tr key={school.id}>
@@ -519,7 +529,43 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
             </tbody>
           </table>
         </div>
+        <PaginationControls
+          totalItems={totalFiltered}
+          page={page}
+          pageSize={PAGE_SIZE}
+          onPageChange={setPage}
+        />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(statusConfirm)}
+        title={
+          statusConfirm
+            ? `Change license status for ${statusConfirm.school.name}?`
+            : ''
+        }
+        description={
+          statusConfirm
+            ? `This will mark "${statusConfirm.school.name}" as ${statusConfirm.nextStatus.toUpperCase()}. Historical records remain preserved.`
+            : ''
+        }
+        confirmLabel={
+          statusConfirm?.nextStatus === 'locked'
+            ? 'Suspend / Lock School'
+            : `Set ${statusConfirm?.nextStatus || 'status'}`
+        }
+        tone={statusConfirm?.nextStatus === 'locked' ? 'danger' : 'primary'}
+        withReason
+        reasonLabel="Audit Reason (min 3 chars)"
+        defaultReason={
+          statusConfirm?.nextStatus === 'locked'
+            ? 'Overdue subscription invoice'
+            : 'Manual owner adjustment'
+        }
+        minReasonLength={3}
+        onConfirm={confirmQuickStatus}
+        onCancel={() => setStatusConfirm(null)}
+      />
 
       {editingSchool && licenseForm && (
         <form className="sa-card sa-form" onSubmit={handleSaveLicense}>

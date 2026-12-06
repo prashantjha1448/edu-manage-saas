@@ -3,6 +3,7 @@ import {
   createPlatformSchoolSchema,
   createSchoolAdminSchema,
   createTicketSchema,
+  globalSearchQuerySchema,
   inquiryParamSchema,
   listErrorsQuerySchema,
   listInquiriesQuerySchema,
@@ -33,6 +34,7 @@ import {
   getSupportSchoolView,
   listPlans,
   listPlatformErrors,
+  listPlatformNotifications,
   listPlatformSchoolsSummary,
   listSchoolInquiries,
   listSchoolPurchases,
@@ -45,6 +47,7 @@ import {
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
   refreshPlatformSession,
+  searchPlatform,
   snapshotSchoolUsage,
   submitSchoolInquiry,
   updateLicenseStatus,
@@ -328,5 +331,16 @@ export const patchTicket = async (req, res) => {
   const { ticketId } = ticketParamSchema.parse(req.params);
   const body = updateTicketSchema.parse(req.body);
   const data = await modifySupportTicket({ ticketId, ...body });
+  res.status(200).json({ success: true, data });
+};
+
+export const getGlobalSearch = async (req, res) => {
+  const query = globalSearchQuerySchema.parse(req.query);
+  const data = await searchPlatform(query);
+  res.status(200).json({ success: true, data });
+};
+
+export const getNotificationsFeed = async (_req, res) => {
+  const data = await listPlatformNotifications();
   res.status(200).json({ success: true, data });
 };

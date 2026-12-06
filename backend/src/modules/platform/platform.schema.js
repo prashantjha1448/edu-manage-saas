@@ -232,3 +232,8 @@ export const updateTicketSchema = z.object({
   assignedToPlatformAdminId: z.coerce.number().int().positive().nullable().optional(),
   resolutionNotes: z.string().trim().max(2000).nullable().optional(),
 });
+
+export const globalSearchQuerySchema = z.object({
+  q: z.string().trim().min(1, 'Search query is required').max(120),
+  limit: z.coerce.number().int().min(1).max(20).default(8),
+});

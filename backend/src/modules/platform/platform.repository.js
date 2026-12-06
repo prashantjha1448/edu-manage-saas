@@ -1191,82 +1191,146 @@ export const findSchoolFullDetails = async (schoolId) => {
 };
 
 export const findPlatformAnalyticsOverview = async () => {
-  const [schoolsRes, adoptionRes, perSchoolRes, ticketsRes, crashesRes, billingRes, modeRes] =
-    await Promise.all([
-      pool.query(
-        `SELECT
-           COUNT(*)::int AS total_schools,
-           COUNT(*) FILTER (WHERE sl.status = 'active')::int AS active_schools,
-           COUNT(*) FILTER (WHERE sl.status = 'grace')::int AS grace_schools,
-           COUNT(*) FILTER (WHERE sl.status = 'limited')::int AS limited_schools,
-           COUNT(*) FILTER (WHERE sl.status = 'expired')::int AS expired_schools,
-           COUNT(*) FILTER (WHERE sl.status = 'locked')::int AS locked_schools,
-           COUNT(*) FILTER (WHERE sl.id IS NULL)::int AS unassigned_schools
-         FROM schools s
-         LEFT JOIN school_licenses sl ON sl.school_id = s.id`
-      ),
-      pool.query(
-        `SELECT
-           (SELECT COUNT(*)::int FROM students WHERE status = 'active') AS total_students,
-           (SELECT COUNT(*)::int FROM teachers WHERE status = 'active') AS total_teachers,
-           (SELECT COUNT(*)::int FROM staff WHERE status = 'active') AS total_staff,
-           (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'admin' AND is_active = TRUE) AS total_school_admins,
-           (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'parent' AND is_active = TRUE) AS total_parents,
-           (SELECT COUNT(*)::int FROM users WHERE is_active = TRUE) AS total_registered_users`
-      ),
-      pool.query(
-        `SELECT s.id, s.name, s.code, COALESCE(sl.status, 'unassigned') AS license_status,
-                (SELECT COUNT(*)::int FROM students st WHERE st.school_id = s.id AND st.status = 'active') AS students,
-                (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS teachers,
-                (SELECT COUNT(*)::int FROM staff sf WHERE sf.school_id = s.id AND sf.status = 'active') AS staff,
-                (SELECT COUNT(DISTINCT usr.user_id)::int FROM user_school_roles usr WHERE usr.school_id = s.id AND usr.is_active = TRUE) AS total_users
-         FROM schools s
-         LEFT JOIN school_licenses sl ON sl.school_id = s.id
-         ORDER BY total_users DESC, s.id ASC
-         LIMIT 15`
-      ),
-      pool.query(
-        `SELECT
-           COUNT(*)::int AS total_tickets,
-           COUNT(*) FILTER (WHERE status = 'open')::int AS open_count,
-           COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress_count,
-           COUNT(*) FILTER (WHERE status IN ('open', 'in_progress') AND priority = 'critical')::int AS critical_open_count,
-           COUNT(*) FILTER (WHERE status IN ('resolved', 'closed'))::int AS resolved_count
-         FROM support_tickets`
-      ),
-      pool.query(
-        `SELECT
-           COUNT(*)::int AS total_errors,
-           COUNT(*) FILTER (WHERE status_code >= 500)::int AS server_crashes_5xx,
-           COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '24 hours')::int AS crashes_24h,
-           COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '7 days')::int AS crashes_7d
-         FROM error_events`
-      ),
-      pool.query(
-        `SELECT
-           COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS total_revenue_paise,
-           COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid' AND paid_at >= DATE_TRUNC('month', NOW())), 0)::bigint AS month_revenue_paise,
-           (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at < NOW() AND status <> 'locked') AS overdue_due_count,
-           (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at BETWEEN NOW() AND NOW() + INTERVAL '14 days') AS due_soon_count
-         FROM school_billing_history`
-      ),
-      pool.query(
-        `SELECT payment_mode, COUNT(*)::int AS count, COALESCE(SUM(amount_paise), 0)::bigint AS total_paise
+  const [
+    schoolsRes,
+    inquiriesRes,
+    expiringRes,
+    adoptionRes,
+    perSchoolRes,
+    ticketsRes,
+    crashesRes,
+    billingRes,
+    modeRes,
+    monthlyRevRes,
+    activitiesRes,
+  ] = await Promise.all([
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS total_schools,
+         COUNT(*) FILTER (WHERE sl.status = 'active')::int AS active_schools,
+         COUNT(*) FILTER (WHERE sl.status = 'grace')::int AS grace_schools,
+         COUNT(*) FILTER (WHERE sl.status = 'limited')::int AS limited_schools,
+         COUNT(*) FILTER (WHERE sl.status = 'expired')::int AS expired_schools,
+         COUNT(*) FILTER (WHERE sl.status = 'locked')::int AS locked_schools,
+         COUNT(*) FILTER (WHERE sl.id IS NULL)::int AS unassigned_schools
+       FROM schools s
+       LEFT JOIN school_licenses sl ON sl.school_id = s.id`
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status IN ('pending', 'contacted'))::int AS pending_applications
+       FROM school_inquiries`
+    ),
+    pool.query(
+      `SELECT s.id, s.name, s.code, sl.ends_at, sl.status, p.name AS plan_name
+       FROM school_licenses sl
+       JOIN schools s ON s.id = sl.school_id
+       LEFT JOIN plans p ON p.id = sl.plan_id
+       WHERE sl.status IN ('active', 'grace', 'limited')
+         AND sl.ends_at BETWEEN NOW() AND NOW() + INTERVAL '30 days'
+       ORDER BY sl.ends_at ASC
+       LIMIT 15`
+    ),
+    pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM students WHERE status = 'active') AS total_students,
+         (SELECT COUNT(*)::int FROM teachers WHERE status = 'active') AS total_teachers,
+         (SELECT COUNT(*)::int FROM staff WHERE status = 'active') AS total_staff,
+         (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'admin' AND is_active = TRUE) AS total_school_admins,
+         (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'parent' AND is_active = TRUE) AS total_parents,
+         (SELECT COUNT(*)::int FROM users WHERE is_active = TRUE) AS total_registered_users`
+    ),
+    pool.query(
+      `SELECT s.id, s.name, s.code, COALESCE(sl.status, 'unassigned') AS license_status,
+              (SELECT COUNT(*)::int FROM students st WHERE st.school_id = s.id AND st.status = 'active') AS students,
+              (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS teachers,
+              (SELECT COUNT(*)::int FROM staff sf WHERE sf.school_id = s.id AND sf.status = 'active') AS staff,
+              (SELECT COUNT(DISTINCT usr.user_id)::int FROM user_school_roles usr WHERE usr.school_id = s.id AND usr.is_active = TRUE) AS total_users
+       FROM schools s
+       LEFT JOIN school_licenses sl ON sl.school_id = s.id
+       ORDER BY total_users DESC, s.id ASC
+       LIMIT 15`
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS total_tickets,
+         COUNT(*) FILTER (WHERE status = 'open')::int AS open_count,
+         COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress_count,
+         COUNT(*) FILTER (WHERE status IN ('open', 'in_progress') AND priority = 'critical')::int AS critical_open_count,
+         COUNT(*) FILTER (WHERE status IN ('resolved', 'closed'))::int AS resolved_count
+       FROM support_tickets`
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS total_errors,
+         COUNT(*) FILTER (WHERE status_code >= 500)::int AS server_crashes_5xx,
+         COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '24 hours')::int AS crashes_24h,
+         COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '7 days')::int AS crashes_7d
+       FROM error_events`
+    ),
+    pool.query(
+      `SELECT
+         COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS total_revenue_paise,
+         COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid' AND paid_at >= DATE_TRUNC('month', NOW())), 0)::bigint AS month_revenue_paise,
+         (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at < NOW() AND status <> 'locked') AS overdue_due_count,
+         (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at BETWEEN NOW() AND NOW() + INTERVAL '14 days') AS due_soon_count
+       FROM school_billing_history`
+    ),
+    pool.query(
+      `SELECT payment_mode, COUNT(*)::int AS count, COALESCE(SUM(amount_paise), 0)::bigint AS total_paise
+       FROM school_billing_history
+       WHERE payment_status = 'paid'
+       GROUP BY payment_mode
+       ORDER BY total_paise DESC`
+    ),
+    pool.query(
+      `SELECT TO_CHAR(DATE_TRUNC('month', paid_at), 'YYYY-MM') AS month,
+              COALESCE(SUM(amount_paise), 0)::bigint AS revenue_paise,
+              COUNT(*)::int AS transactions
+       FROM school_billing_history
+       WHERE payment_status = 'paid'
+         AND paid_at >= DATE_TRUNC('month', NOW()) - INTERVAL '5 months'
+       GROUP BY DATE_TRUNC('month', paid_at)
+       ORDER BY DATE_TRUNC('month', paid_at) ASC`
+    ),
+    pool.query(
+      `SELECT * FROM (
+         SELECT 'inquiry' AS kind, reference_code AS code, school_name AS title,
+                status AS subtitle, id::text AS ref_id, created_at
+         FROM school_inquiries
+         UNION ALL
+         SELECT 'purchase' AS kind, invoice_number AS code,
+                (SELECT name FROM schools WHERE id = school_id) AS title,
+                payment_mode || ' · ' || payment_status AS subtitle, school_id::text AS ref_id, paid_at AS created_at
          FROM school_billing_history
-         WHERE payment_status = 'paid'
-         GROUP BY payment_mode
-         ORDER BY total_paise DESC`
-      ),
-    ]);
+         UNION ALL
+         SELECT 'ticket' AS kind, ticket_code AS code, subject AS title,
+                priority || ' · ' || status AS subtitle, school_id::text AS ref_id, created_at
+         FROM support_tickets
+         UNION ALL
+         SELECT 'support_access' AS kind, 'AUDIT-' || id::text AS code,
+                (SELECT name FROM schools WHERE id = school_id) AS title,
+                reason AS subtitle, school_id::text AS ref_id, created_at
+         FROM support_access_logs
+       ) feed
+       ORDER BY created_at DESC
+       LIMIT 15`
+    ),
+  ]);
 
   const sch = schoolsRes.rows[0];
   const inactiveSchools = Math.max(0, (sch?.total_schools || 0) - (sch?.active_schools || 0));
+  const suspendedSchools = (sch?.locked_schools || 0) + (sch?.expired_schools || 0);
 
   return {
     schoolsSummary: {
       totalSchools: sch.total_schools,
       activeSchools: sch.active_schools,
       inactiveSchools,
+      suspendedSchools,
+      pendingApplications: inquiriesRes.rows[0]?.pending_applications || 0,
+      expiringLicensesCount: expiringRes.rows.length,
+      expiringLicenses: expiringRes.rows,
       byStatus: {
         active: sch.active_schools,
         grace: sch.grace_schools,
@@ -1308,6 +1372,174 @@ export const findPlatformAnalyticsOverview = async () => {
         count: m.count,
         totalPaise: Number(m.total_paise || 0),
       })),
+      monthlyTrend: monthlyRevRes.rows.map((r) => ({
+        month: r.month,
+        revenuePaise: Number(r.revenue_paise || 0),
+        transactions: r.transactions,
+      })),
     },
+    recentActivities: activitiesRes.rows,
   };
+};
+
+export const searchPlatformEntities = async ({ q, limit = 8 }) => {
+  const pattern = `%${q}%`;
+  const [schoolsRes, inquiriesRes, purchasesRes, ticketsRes] = await Promise.all([
+    pool.query(
+      `SELECT s.id, s.name, s.code, ss.slug, ss.city, sl.status AS license_status
+       FROM schools s
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
+       LEFT JOIN school_licenses sl ON sl.school_id = s.id
+       WHERE s.name ILIKE $1 OR s.code ILIKE $1 OR COALESCE(ss.city, '') ILIKE $1 OR COALESCE(ss.slug, '') ILIKE $1
+       ORDER BY s.name ASC
+       LIMIT $2`,
+      [pattern, limit]
+    ),
+    pool.query(
+      `SELECT id, reference_code, school_name, city, status
+       FROM school_inquiries
+       WHERE school_name ILIKE $1 OR reference_code ILIKE $1 OR contact_email ILIKE $1
+       ORDER BY created_at DESC
+       LIMIT $2`,
+      [pattern, limit]
+    ),
+    pool.query(
+      `SELECT sbh.id, sbh.school_id, sbh.invoice_number, sbh.amount_paise, sbh.payment_mode,
+              s.name AS school_name, s.code AS school_code
+       FROM school_billing_history sbh
+       JOIN schools s ON s.id = sbh.school_id
+       WHERE sbh.invoice_number ILIKE $1 OR COALESCE(sbh.payment_reference, '') ILIKE $1 OR s.name ILIKE $1
+       ORDER BY sbh.paid_at DESC
+       LIMIT $2`,
+      [pattern, limit]
+    ),
+    pool.query(
+      `SELECT st.id, st.school_id, st.ticket_code, st.subject, st.priority, st.status,
+              s.code AS school_code
+       FROM support_tickets st
+       JOIN schools s ON s.id = st.school_id
+       WHERE st.ticket_code ILIKE $1 OR st.subject ILIKE $1 OR s.name ILIKE $1
+       ORDER BY st.created_at DESC
+       LIMIT $2`,
+      [pattern, limit]
+    ),
+  ]);
+
+  return {
+    schools: schoolsRes.rows,
+    inquiries: inquiriesRes.rows,
+    purchases: purchasesRes.rows,
+    tickets: ticketsRes.rows,
+  };
+};
+
+export const findPlatformNotifications = async () => {
+  const [expiringRes, overdueRes, ticketsRes, crashesRes, inquiriesRes] = await Promise.all([
+    pool.query(
+      `SELECT s.id AS school_id, s.name, s.code, sl.ends_at
+       FROM school_licenses sl
+       JOIN schools s ON s.id = sl.school_id
+       WHERE sl.status IN ('active', 'grace', 'limited')
+         AND sl.ends_at BETWEEN NOW() AND NOW() + INTERVAL '14 days'
+       ORDER BY sl.ends_at ASC
+       LIMIT 10`
+    ),
+    pool.query(
+      `SELECT s.id AS school_id, s.name, s.code, sl.next_due_at, sl.next_due_amount_paise
+       FROM school_licenses sl
+       JOIN schools s ON s.id = sl.school_id
+       WHERE sl.next_due_at IS NOT NULL AND sl.next_due_at < NOW() AND sl.status <> 'locked'
+       ORDER BY sl.next_due_at ASC
+       LIMIT 10`
+    ),
+    pool.query(
+      `SELECT st.id, st.school_id, st.ticket_code, st.subject, st.priority, st.created_at,
+              s.code AS school_code
+       FROM support_tickets st
+       JOIN schools s ON s.id = st.school_id
+       WHERE st.status IN ('open', 'in_progress')
+       ORDER BY CASE st.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END, st.created_at DESC
+       LIMIT 10`
+    ),
+    pool.query(
+      `SELECT ee.id, ee.school_id, ee.route, ee.method, ee.status_code, ee.message, ee.created_at,
+              s.code AS school_code
+       FROM error_events ee
+       LEFT JOIN schools s ON s.id = ee.school_id
+       WHERE ee.status_code >= 500 AND ee.created_at >= NOW() - INTERVAL '24 hours'
+       ORDER BY ee.created_at DESC
+       LIMIT 10`
+    ),
+    pool.query(
+      `SELECT id, reference_code, school_name, city, created_at
+       FROM school_inquiries
+       WHERE status = 'pending'
+       ORDER BY created_at DESC
+       LIMIT 10`
+    ),
+  ]);
+
+  const items = [];
+  for (const row of ticketsRes.rows) {
+    items.push({
+      id: `ticket-${row.id}`,
+      severity: row.priority === 'critical' || row.priority === 'high' ? 'danger' : 'warn',
+      category: 'ticket',
+      targetTab: 'tickets',
+      schoolId: row.school_id,
+      title: `[${row.ticket_code}] ${row.school_code}: ${row.subject}`,
+      detail: `Priority: ${row.priority}`,
+      createdAt: row.created_at,
+    });
+  }
+  for (const row of crashesRes.rows) {
+    items.push({
+      id: `crash-${row.id}`,
+      severity: 'danger',
+      category: 'crash',
+      targetTab: 'tickets',
+      schoolId: row.school_id,
+      title: `HTTP ${row.status_code} on ${row.school_code || 'Platform'}`,
+      detail: `${row.method} ${row.route} — ${row.message}`,
+      createdAt: row.created_at,
+    });
+  }
+  for (const row of overdueRes.rows) {
+    items.push({
+      id: `overdue-${row.school_id}`,
+      severity: 'danger',
+      category: 'billing',
+      targetTab: 'billing',
+      schoolId: row.school_id,
+      title: `Overdue Payment: ${row.name} (${row.code})`,
+      detail: `Due since ${new Date(row.next_due_at).toLocaleDateString('en-IN')}`,
+      createdAt: row.next_due_at,
+    });
+  }
+  for (const row of expiringRes.rows) {
+    items.push({
+      id: `expiring-${row.school_id}`,
+      severity: 'warn',
+      category: 'license',
+      targetTab: 'schools',
+      schoolId: row.school_id,
+      title: `License Expiring Soon: ${row.name} (${row.code})`,
+      detail: `Expires ${new Date(row.ends_at).toLocaleDateString('en-IN')}`,
+      createdAt: row.ends_at,
+    });
+  }
+  for (const row of inquiriesRes.rows) {
+    items.push({
+      id: `inquiry-${row.id}`,
+      severity: 'info',
+      category: 'lead',
+      targetTab: 'leads',
+      schoolId: null,
+      title: `New Application: ${row.school_name} (${row.reference_code})`,
+      detail: row.city || 'Pending review',
+      createdAt: row.created_at,
+    });
+  }
+
+  return items;
 };

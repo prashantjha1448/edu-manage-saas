@@ -140,6 +140,17 @@ export const platformApi = createApi({
       providesTags: ['Analytics'],
     }),
 
+    globalSearch: builder.query({
+      query: (q) => `/platform/search?q=${encodeURIComponent(q)}&limit=6`,
+      transformResponse: (res) => res?.data,
+    }),
+
+    getNotificationsFeed: builder.query({
+      query: () => '/platform/notifications',
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['Analytics', 'Tickets', 'Leads', 'Schools', 'Errors'],
+    }),
+
     getPlans: builder.query({
       query: () => '/platform/plans',
       transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
@@ -340,6 +351,8 @@ export const {
   useVerifyPlatform2faMutation,
   useLogoutPlatformMutation,
   useGetAnalyticsOverviewQuery,
+  useGlobalSearchQuery,
+  useGetNotificationsFeedQuery,
   useGetPlansQuery,
   useGetSchoolsQuery,
   useGetSchoolDetailsQuery,

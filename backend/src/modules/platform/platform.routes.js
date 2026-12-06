@@ -6,7 +6,9 @@ import {
   getAnalyticsOverview,
   getAuditedSupportView,
   getErrorEvents,
+  getGlobalSearch,
   getInquiries,
+  getNotificationsFeed,
   getPlans,
   getPlatformSchools,
   getPurchases,
@@ -63,6 +65,8 @@ router.use(authenticatePlatformAdmin);
 
 router.get('/auth/me', platformMe);
 router.get('/analytics/overview', getAnalyticsOverview);
+router.get('/search', getGlobalSearch);
+router.get('/notifications', getNotificationsFeed);
 router.get('/plans', getPlans);
 
 router.get('/inquiries', getInquiries);

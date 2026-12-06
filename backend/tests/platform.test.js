@@ -27,10 +27,12 @@ import {
   getPlatformAnalyticsOverview,
   getSchoolFullDetails,
   getSupportSchoolView,
+  listPlatformNotifications,
   loginPlatformAdminWithPassword,
   modifySupportTicket,
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
+  searchPlatform,
   submitSchoolInquiry,
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
@@ -386,6 +388,12 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
     const unauthAnalytics = await fetch(`${baseUrl}/api/v1/platform/analytics/overview`);
     assert.equal(unauthAnalytics.status, 401);
 
+    const unauthSearch = await fetch(`${baseUrl}/api/v1/platform/search?q=dps`);
+    assert.equal(unauthSearch.status, 401);
+
+    const unauthNotifs = await fetch(`${baseUrl}/api/v1/platform/notifications`);
+    assert.equal(unauthNotifs.status, 401);
+
     const unauthSchoolTickets = await fetch(`${baseUrl}/api/v1/schools/1/admin/support-tickets`);
     assert.equal(unauthSchoolTickets.status, 401);
   });
@@ -493,6 +501,26 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       findSchoolFullDetails: async (id) => ({ school: { id, code: 'DPS-PATNA' }, admins: [] }),
     });
     assert.equal(details.school.code, 'DPS-PATNA');
+
+    const searchRes = await searchPlatform(
+      { q: 'DPS', limit: 6 },
+      {
+        searchPlatformEntities: async ({ q, limit }) => ({
+          schools: [{ id: 9, name: `Matched ${q}`, code: 'DPS-01', limit }],
+          inquiries: [],
+          purchases: [],
+          tickets: [],
+        }),
+      }
+    );
+    assert.equal(searchRes.schools[0].code, 'DPS-01');
+
+    const notifRes = await listPlatformNotifications({
+      findPlatformNotifications: async () => [
+        { id: 'ticket-1', severity: 'danger', category: 'ticket', title: 'Login failure' },
+      ],
+    });
+    assert.equal(notifRes.length, 1);
   });
 
   it(
