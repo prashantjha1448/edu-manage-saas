@@ -428,7 +428,7 @@ export default function SchoolLandingPage() {
           <div className="form-stack">
             <div className="alert alert-success" role="status">
               Application #{applyStatus.id} created (Status: <strong>{applyStatus.status}</strong>).
-              {applyStatus.devOtp && (
+              {import.meta.env.DEV && applyStatus.devOtp && (
                 <span>
                   {' '}
                   Dev OTP: <code>{applyStatus.devOtp}</code>

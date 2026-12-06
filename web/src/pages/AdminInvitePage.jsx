@@ -173,6 +173,36 @@ export default function AdminInvitePage() {
               )}
             </div>
 
+            {import.meta.env.DEV && invite.devTotpCode && (
+              <div
+                className="alert"
+                role="status"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  borderColor: 'rgba(245, 158, 11, 0.45)',
+                  background: 'rgba(245, 158, 11, 0.1)',
+                }}
+              >
+                <span>
+                  <strong>Dev TOTP Code:</strong>{' '}
+                  <code style={{ fontWeight: 700, letterSpacing: '0.12em', fontSize: '1.05em' }}>
+                    {invite.devTotpCode}
+                  </code>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setTotpCode(invite.devTotpCode)}
+                >
+                  Fill Code
+                </button>
+              </div>
+            )}
+
             {submitError && (
               <div className="alert alert-error" role="alert">
                 {submitError}

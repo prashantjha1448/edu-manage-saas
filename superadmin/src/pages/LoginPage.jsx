@@ -23,15 +23,20 @@ export default function LoginPage() {
   const [totpCode, setTotpCode] = useState('');
   const [mfaMode, setMfaMode] = useState('totp');
   const [emailOtpNotice, setEmailOtpNotice] = useState('');
+  const [emailOtpDevCode, setEmailOtpDevCode] = useState('');
   const [mfaChallenge, setMfaChallenge] = useState(null);
   const [error, setError] = useState('');
 
   const busy = loginBusy || verifyBusy || emailOtpBusy;
+  const activeDevOtp = import.meta.env.DEV
+    ? (mfaMode === 'emailOtp' ? emailOtpDevCode : mfaChallenge?.devTotpCode || '')
+    : '';
 
   async function handlePasswordSubmit(event) {
     event.preventDefault();
     setError('');
     setEmailOtpNotice('');
+    setEmailOtpDevCode('');
     setMfaMode('totp');
     try {
       const data = await loginPlatform({ email, password }).unwrap();
@@ -39,7 +44,8 @@ export default function LoginPage() {
         setMfaChallenge({
           mfaToken: data.mfaToken,
           setupRequired: Boolean(data.setupRequired),
-          otpauthUri: data.otpauthUri || null,
+          otpauthUri: import.meta.env.DEV ? (data.otpauthUri || null) : null,
+          devTotpCode: import.meta.env.DEV ? (data.devTotpCode || '') : '',
         });
         setTotpCode('');
       }
@@ -52,13 +58,16 @@ export default function LoginPage() {
     if (!mfaChallenge) return;
     setError('');
     setEmailOtpNotice('');
+    setEmailOtpDevCode('');
     try {
       const res = await sendPlatformEmailOtp({ mfaToken: mfaChallenge.mfaToken }).unwrap();
       setMfaMode('emailOtp');
       setTotpCode('');
-      const devHint = res?.devOtp && !res?.emailDelivery?.sent ? ` (Dev console OTP: ${res.devOtp})` : '';
+      if (import.meta.env.DEV && res?.devOtp) {
+        setEmailOtpDevCode(res.devOtp);
+      }
       setEmailOtpNotice(
-        `6-digit OTP issued for ${res?.maskedEmail || 'your email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.${devHint}`
+        `6-digit OTP issued for ${res?.maskedEmail || 'your email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.`
       );
     } catch (err) {
       setError(formatApiError(err, 'Could not send email OTP.'));
@@ -92,7 +101,9 @@ export default function LoginPage() {
         <p className="sa-muted" style={{ marginTop: 0, marginBottom: 18 }}>
           {mfaChallenge
             ? 'Enter the 6-digit code from your authenticator app to complete sign-in.'
-            : 'Restricted platform administration console. Production requires TOTP 2FA; local dev can optionally enable ALLOW_DEV_PLATFORM_2FA_BYPASS=true on the backend.'}
+            : import.meta.env.DEV
+              ? 'Restricted platform administration console. Production requires TOTP 2FA; local dev can optionally enable ALLOW_DEV_PLATFORM_2FA_BYPASS=true on the backend.'
+              : 'Restricted platform administration console. Mandatory two-factor authentication is required.'}
         </p>
 
         {error && (
@@ -157,6 +168,28 @@ export default function LoginPage() {
               </div>
             )}
 
+            {import.meta.env.DEV && activeDevOtp && (
+              <div
+                className="sa-banner warn"
+                role="status"
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
+              >
+                <div>
+                  <strong>Dev {mfaMode === 'emailOtp' ? 'Email OTP' : 'TOTP'}:</strong>{' '}
+                  <span className="sa-mono" style={{ fontWeight: 700, letterSpacing: '0.12em' }}>
+                    {activeDevOtp}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="sa-btn"
+                  onClick={() => setTotpCode(activeDevOtp)}
+                >
+                  Fill Code
+                </button>
+              </div>
+            )}
+
             <div className="sa-field">
               <label htmlFor="sa-totp">
                 {mfaMode === 'emailOtp'
@@ -197,6 +230,7 @@ export default function LoginPage() {
                 onClick={() => {
                   setMfaChallenge(null);
                   setEmailOtpNotice('');
+                  setEmailOtpDevCode('');
                   setMfaMode('totp');
                   setError('');
                 }}

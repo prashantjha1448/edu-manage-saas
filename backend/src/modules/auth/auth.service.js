@@ -16,6 +16,7 @@ import {
 } from '../../utils/jwt.js';
 import {
   buildOtpAuthUri,
+  generateTotpCode,
   generateTotpSecret,
   verifyTotpCode,
 } from '../../utils/totp.js';
@@ -185,6 +186,9 @@ export const loginWithPassword = async (
           issuer: 'SchoolHub School Admin',
         }),
         manualSecret: secret,
+      }),
+      ...(process.env.NODE_ENV !== 'production' && {
+        devTotpCode: generateTotpCode(secret),
       }),
     };
   }
@@ -648,6 +652,10 @@ export const inspectAdminInviteToken = async (rawToken, deps = defaultAuthDeps) 
         })
       : null,
     manualSecret: totpSecret || null,
+    ...(process.env.NODE_ENV !== 'production' &&
+      totpSecret && {
+        devTotpCode: generateTotpCode(totpSecret),
+      }),
   };
 };
 

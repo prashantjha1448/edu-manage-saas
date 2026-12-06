@@ -18,11 +18,16 @@ export default function SchoolLoginPage() {
   const [mfaChallenge, setMfaChallenge] = useState(null);
   const [mfaMode, setMfaMode] = useState('totp');
   const [emailOtpNotice, setEmailOtpNotice] = useState('');
+  const [emailOtpDevCode, setEmailOtpDevCode] = useState('');
   const [sendingEmailOtp, setSendingEmailOtp] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const activeDevOtp = import.meta.env.DEV
+    ? (mfaMode === 'emailOtp' ? emailOtpDevCode : mfaChallenge?.devTotpCode || '')
+    : '';
 
   useEffect(() => {
     if (slug && activeSite?.slug !== slug) {
@@ -40,6 +45,7 @@ export default function SchoolLoginPage() {
     e.preventDefault();
     setError('');
     setEmailOtpNotice('');
+    setEmailOtpDevCode('');
     setMfaMode('totp');
     setSubmitting(true);
     try {
@@ -50,7 +56,7 @@ export default function SchoolLoginPage() {
         expectedSchoolId: activeSite?.id,
       });
       if (result?.requires2fa) {
-        setMfaChallenge(result);
+        setMfaChallenge(import.meta.env.DEV ? result : { ...result, devTotpCode: '' });
         setTotpCode('');
         return;
       }
@@ -66,14 +72,17 @@ export default function SchoolLoginPage() {
     if (!mfaChallenge) return;
     setError('');
     setEmailOtpNotice('');
+    setEmailOtpDevCode('');
     setSendingEmailOtp(true);
     try {
       const res = await requestAdminEmailOtp({ mfaToken: mfaChallenge.mfaToken });
       setMfaMode('emailOtp');
       setTotpCode('');
-      const devHint = res?.devOtp && !res?.emailDelivery?.sent ? ` (Dev console OTP: ${res.devOtp})` : '';
+      if (import.meta.env.DEV && res?.devOtp) {
+        setEmailOtpDevCode(res.devOtp);
+      }
       setEmailOtpNotice(
-        `6-digit OTP issued for ${res?.maskedEmail || 'registered email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.${devHint}`
+        `6-digit OTP issued for ${res?.maskedEmail || 'registered email'}${res?.emailDelivery?.sent ? ' (delivered to inbox)' : ''}.`
       );
     } catch (err) {
       setError(err.message);
@@ -190,6 +199,36 @@ export default function SchoolLoginPage() {
               </div>
             )}
 
+            {import.meta.env.DEV && activeDevOtp && (
+              <div
+                className="alert"
+                role="status"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  borderColor: 'rgba(245, 158, 11, 0.45)',
+                  background: 'rgba(245, 158, 11, 0.1)',
+                }}
+              >
+                <span>
+                  <strong>Dev {mfaMode === 'emailOtp' ? 'Email OTP' : 'TOTP'}:</strong>{' '}
+                  <code style={{ fontWeight: 700, letterSpacing: '0.12em', fontSize: '1.05em' }}>
+                    {activeDevOtp}
+                  </code>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setTotpCode(activeDevOtp)}
+                >
+                  Fill Code
+                </button>
+              </div>
+            )}
+
             <div className="field">
               <label htmlFor="login-totp">
                 {mfaMode === 'emailOtp'
@@ -233,6 +272,7 @@ export default function SchoolLoginPage() {
               onClick={() => {
                 setMfaChallenge(null);
                 setEmailOtpNotice('');
+                setEmailOtpDevCode('');
                 setMfaMode('totp');
                 setTotpCode('');
                 setError('');

@@ -31,6 +31,7 @@ import {
 import { loginLockout } from '../../utils/loginLockout.js';
 import {
   buildOtpAuthUri,
+  generateTotpCode,
   generateTotpSecret,
   verifyTotpCode,
 } from '../../utils/totp.js';
@@ -298,10 +299,12 @@ export const loginPlatformAdminWithPassword = async (
     requires2fa: true,
     setupRequired,
     mfaToken,
-    ...(setupRequired &&
-      process.env.NODE_ENV !== 'production' && {
+    ...(process.env.NODE_ENV !== 'production' && {
+      devTotpCode: generateTotpCode(totpSecret),
+      ...(setupRequired && {
         otpauthUri: buildOtpAuthUri({ secret: totpSecret, email: admin.email }),
       }),
+    }),
   };
 };
 

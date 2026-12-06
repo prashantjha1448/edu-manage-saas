@@ -28,7 +28,7 @@ export default function ResetPasswordPage() {
         method: 'POST',
         body: JSON.stringify({ email: email.trim() }),
       });
-      if (res?.data?.devResetToken) {
+      if (import.meta.env.DEV && res?.data?.devResetToken) {
         setToken(res.data.devResetToken);
       }
       setStatusMsg(

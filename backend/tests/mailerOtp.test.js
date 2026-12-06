@@ -10,6 +10,7 @@ process.env.PLATFORM_JWT_SECRET =
 process.env.PLATFORM_JWT_REFRESH_SECRET =
   process.env.PLATFORM_JWT_REFRESH_SECRET || 'test-platform-refresh-secret-098765';
 
+import bcrypt from 'bcrypt';
 import app from '../src/app.js';
 import {
   getMailerConfig,
@@ -18,13 +19,18 @@ import {
   sendEmail,
   sendOtpEmail,
 } from '../src/utils/mailer.js';
+import { generateTotpSecret } from '../src/utils/totp.js';
 import { issueOtp } from '../src/modules/otp/otp.service.js';
 import { broadcastSchoolNotification } from '../src/modules/notifications/notifications.service.js';
 import {
+  inspectAdminInviteToken,
+  loginWithPassword,
   requestSchoolAdminEmailOtp,
+  requestSelfPasswordReset,
   verifySchoolAdminWeb2fa,
 } from '../src/modules/auth/auth.service.js';
 import {
+  loginPlatformAdminWithPassword,
   requestPlatformEmailOtp,
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
@@ -294,5 +300,175 @@ describe('Pluggable Mailer (Nodemailer Pooled SMTP / Resend / Console Fallback) 
       body: JSON.stringify({ mfaToken: 'forged-token' }),
     });
     assert.equal(sBad.status, 401);
+  });
+
+  it('exposes dev OTP/TOTP/reset codes in non-production and omits ALL dev hints in production', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevBypass = process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+    const passwordHash = await bcrypt.hash('StrongPass123!', 4);
+    const totpSecret = generateTotpSecret();
+    const noopLockout = {
+      assertNotLocked: async () => {},
+      recordFailure: async () => {},
+      clearFailures: async () => {},
+    };
+    const inviteRecord = {
+      id: 99,
+      school_id: 1,
+      school_name: 'Delhi Public School',
+      school_code: 'DPS01',
+      name: 'New Admin',
+      email: 'newadmin@dps.edu.in',
+      designation: 'Vice Principal',
+      is_primary_admin: false,
+      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      revoked_at: null,
+      consumed_at: null,
+      totp_secret: totpSecret,
+      invited_user_id: 701,
+    };
+
+    try {
+      process.env.NODE_ENV = 'development';
+      delete process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+
+      const schoolDev = await loginWithPassword(
+        { identifier: 'principal@dps.edu.in', password: 'StrongPass123!', clientType: 'web' },
+        {
+          loginLockout: noopLockout,
+          findUserByEmail: async () => ({
+            id: 601,
+            name: 'Principal',
+            email: 'principal@dps.edu.in',
+            is_active: true,
+            password_hash: passwordHash,
+            totp_enabled: true,
+            must_setup_2fa: false,
+            totp_secret: totpSecret,
+          }),
+          findUserSchoolRoles: async () => [{ school_id: 1, role: 'admin' }],
+        }
+      );
+      assert.equal(schoolDev.requires2fa, true);
+      assert.match(schoolDev.devTotpCode, /^\d{6}$/);
+
+      const platformDev = await loginPlatformAdminWithPassword(
+        { email: 'owner@schoolhub.example', password: 'StrongPass123!' },
+        {
+          loginLockout: noopLockout,
+          findPlatformAdminByEmail: async () => ({
+            id: 501,
+            name: 'Owner',
+            email: 'owner@schoolhub.example',
+            is_active: true,
+            password_hash: passwordHash,
+            totp_secret: null,
+          }),
+          setPlatformAdminTotpSecret: async () => {},
+        }
+      );
+      assert.equal(platformDev.requires2fa, true);
+      assert.match(platformDev.devTotpCode, /^\d{6}$/);
+      assert.ok(platformDev.otpauthUri);
+
+      const inviteDev = await inspectAdminInviteToken('a'.repeat(48), {
+        findActiveInvitationByHash: async () => inviteRecord,
+      });
+      assert.match(inviteDev.devTotpCode, /^\d{6}$/);
+
+      const otpDev = await issueOtp(
+        { identifier: 'student@dps.edu.in', purpose: 'email_verify', deliveryEmail: 'student@dps.edu.in' },
+        {
+          createOtpRecord: async () => ({ id: 1 }),
+          sendOtpEmail: async () => ({ sent: true, mode: 'smtp' }),
+        }
+      );
+      assert.match(otpDev.devOtp, /^\d{6}$/);
+
+      const resetDev = await requestSelfPasswordReset(
+        { email: 'teacher@dps.edu.in', ipAddress: '127.0.0.1' },
+        {
+          findUserByEmail: async () => ({ id: 77, name: 'Teacher', email: 'teacher@dps.edu.in', is_active: true }),
+          savePasswordResetTokenTx: async () => {},
+          sendPasswordResetEmail: async () => ({ sent: true, mode: 'smtp' }),
+        }
+      );
+      assert.ok(resetDev.devResetToken);
+
+      // Production mode: every dev preview field and bypass MUST be absent
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = 'true';
+
+      const schoolProd = await loginWithPassword(
+        { identifier: 'principal@dps.edu.in', password: 'StrongPass123!', clientType: 'web' },
+        {
+          loginLockout: noopLockout,
+          findUserByEmail: async () => ({
+            id: 601,
+            name: 'Principal',
+            email: 'principal@dps.edu.in',
+            is_active: true,
+            password_hash: passwordHash,
+            totp_enabled: true,
+            must_setup_2fa: false,
+            totp_secret: totpSecret,
+          }),
+          findUserSchoolRoles: async () => [{ school_id: 1, role: 'admin' }],
+        }
+      );
+      assert.equal(schoolProd.requires2fa, true);
+      assert.equal('devTotpCode' in schoolProd, false);
+
+      const platformProd = await loginPlatformAdminWithPassword(
+        { email: 'owner@schoolhub.example', password: 'StrongPass123!' },
+        {
+          loginLockout: noopLockout,
+          findPlatformAdminByEmail: async () => ({
+            id: 501,
+            name: 'Owner',
+            email: 'owner@schoolhub.example',
+            is_active: true,
+            password_hash: passwordHash,
+            totp_secret: null,
+          }),
+          setPlatformAdminTotpSecret: async () => {},
+        }
+      );
+      assert.equal(platformProd.requires2fa, true);
+      assert.equal('devBypass' in platformProd, false);
+      assert.equal('devTotpCode' in platformProd, false);
+      assert.equal('otpauthUri' in platformProd, false);
+
+      const inviteProd = await inspectAdminInviteToken('a'.repeat(48), {
+        findActiveInvitationByHash: async () => inviteRecord,
+      });
+      assert.equal('devTotpCode' in inviteProd, false);
+
+      const otpProd = await issueOtp(
+        { identifier: 'student@dps.edu.in', purpose: 'email_verify', deliveryEmail: 'student@dps.edu.in' },
+        {
+          createOtpRecord: async () => ({ id: 2 }),
+          sendOtpEmail: async () => ({ sent: true, mode: 'smtp' }),
+        }
+      );
+      assert.equal('devOtp' in otpProd, false);
+
+      const resetProd = await requestSelfPasswordReset(
+        { email: 'teacher@dps.edu.in', ipAddress: '127.0.0.1' },
+        {
+          findUserByEmail: async () => ({ id: 77, name: 'Teacher', email: 'teacher@dps.edu.in', is_active: true }),
+          savePasswordResetTokenTx: async () => {},
+          sendPasswordResetEmail: async () => ({ sent: true, mode: 'smtp' }),
+        }
+      );
+      assert.equal('devResetToken' in resetProd, false);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevBypass === undefined) {
+        delete process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+      } else {
+        process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = prevBypass;
+      }
+    }
   });
 });

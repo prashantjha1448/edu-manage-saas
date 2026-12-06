@@ -120,6 +120,39 @@ body {
   border-color: transparent;
 }
 
+.sa-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.sa-subtab {
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.sa-subtab:hover {
+  border-color: #0071e3;
+}
+
+.sa-subtab.active {
+  background: #0071e3;
+  color: #ffffff;
+  border-color: transparent;
+}
+
 .sa-card {
   background: var(--card);
   border: 1px solid var(--line);

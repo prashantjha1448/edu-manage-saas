@@ -61,7 +61,7 @@ export default function App() {
 
   return (
     <EnterpriseLayout navItems={TABS}>
-      {devBypassNotice && (
+      {import.meta.env.DEV && devBypassNotice && (
         <div className="sa-banner warn" role="status">
           <strong>Dev/Testing 2FA Bypass Active:</strong> You signed in without TOTP because{' '}
           <code>ALLOW_DEV_PLATFORM_2FA_BYPASS=true</code> is enabled in non-production backend mode.
