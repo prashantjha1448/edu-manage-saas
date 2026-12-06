@@ -19,7 +19,6 @@ import {
   editClass,
   listAcademicYears,
   listClasses,
-  listPublicSchools,
   listSections,
   listSubjects,
   registerSchool,
@@ -100,11 +99,6 @@ export const createSchoolSubject = async (req, res) => {
 export const getSchoolSubjects = async (req, res) => {
   const { schoolId } = schoolParamSchema.parse(req.params);
   const data = await listSubjects(schoolId);
-  res.status(200).json({ success: true, data });
-};
-
-export const getPublicDirectory = async (_req, res) => {
-  const data = await listPublicSchools();
   res.status(200).json({ success: true, data });
 };
 

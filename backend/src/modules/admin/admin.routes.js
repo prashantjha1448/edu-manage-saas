@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import {
   getApplications,
   getAuditLogs,
@@ -15,7 +16,7 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate, requireSchoolRole('admin'));
+router.use(authenticate, requireSchoolRole('admin'), requireActiveLicense);
 
 router.get('/dashboard', getDashboard);
 router.get('/applications', getApplications);

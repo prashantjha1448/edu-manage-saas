@@ -121,7 +121,7 @@ export function AuthProvider({ children }) {
         activeSchoolId,
         activeRole,
         loading,
-        isAuthenticated: Boolean(user && (activeSchoolId || user.isPlatformAdmin)),
+        isAuthenticated: Boolean(user && activeSchoolId),
         login,
         logout,
         selectSchoolRole,

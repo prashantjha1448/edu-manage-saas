@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   createClassSection,
@@ -7,7 +8,6 @@ import {
   createSchoolSubject,
   createYear,
   getClassSections,
-  getPublicDirectory,
   getSchoolClasses,
   getSchoolSubjects,
   getYears,
@@ -27,47 +27,56 @@ const registerLimiter = createRateLimiter({
   message: 'Too many school registration attempts. Please try again later.',
 });
 
-// Public SaaS directory & white-label domain/slug resolution
-router.get('/public', getPublicDirectory);
+// Public white-label subdomain / custom domain / slug lookup (single school only)
 router.get('/resolve', resolvePublicSite);
 
 // Public SaaS onboarding for a new school + initial admin
 router.post('/register', registerLimiter, register);
 
 // White-label school website & branding customization (isolated per school admin)
-router.patch('/:schoolId/branding', authenticate, requireSchoolRole('admin'), patchSchoolBranding);
+router.patch(
+  '/:schoolId/branding',
+  authenticate,
+  requireSchoolRole('admin'),
+  requireActiveLicense,
+  requireFeature('custom_website'),
+  patchSchoolBranding
+);
 
 // Academic Years
-router.post('/:schoolId/academic-years', authenticate, requireSchoolRole('admin'), createYear);
-router.get('/:schoolId/academic-years', authenticate, requireSchoolRole(), getYears);
+router.post('/:schoolId/academic-years', authenticate, requireSchoolRole('admin'), requireActiveLicense, createYear);
+router.get('/:schoolId/academic-years', authenticate, requireSchoolRole(), requireActiveLicense, getYears);
 router.patch(
   '/:schoolId/academic-years/:yearId/set-current',
   authenticate,
   requireSchoolRole('admin'),
+  requireActiveLicense,
   setCurrentYear
 );
 
 // Classes (including allowStudentLogin policy flag)
-router.post('/:schoolId/classes', authenticate, requireSchoolRole('admin'), createSchoolClass);
-router.get('/:schoolId/classes', authenticate, requireSchoolRole(), getSchoolClasses);
-router.patch('/:schoolId/classes/:classId', authenticate, requireSchoolRole('admin'), patchSchoolClass);
+router.post('/:schoolId/classes', authenticate, requireSchoolRole('admin'), requireActiveLicense, createSchoolClass);
+router.get('/:schoolId/classes', authenticate, requireSchoolRole(), requireActiveLicense, getSchoolClasses);
+router.patch('/:schoolId/classes/:classId', authenticate, requireSchoolRole('admin'), requireActiveLicense, patchSchoolClass);
 
 // Sections
 router.post(
   '/:schoolId/classes/:classId/sections',
   authenticate,
   requireSchoolRole('admin'),
+  requireActiveLicense,
   createClassSection
 );
 router.get(
   '/:schoolId/classes/:classId/sections',
   authenticate,
   requireSchoolRole(),
+  requireActiveLicense,
   getClassSections
 );
 
 // Subjects
-router.post('/:schoolId/subjects', authenticate, requireSchoolRole('admin'), createSchoolSubject);
-router.get('/:schoolId/subjects', authenticate, requireSchoolRole(), getSchoolSubjects);
+router.post('/:schoolId/subjects', authenticate, requireSchoolRole('admin'), requireActiveLicense, createSchoolSubject);
+router.get('/:schoolId/subjects', authenticate, requireSchoolRole(), requireActiveLicense, getSchoolSubjects);
 
 export default router;

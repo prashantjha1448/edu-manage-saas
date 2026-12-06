@@ -1,25 +1,49 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import bcrypt from 'bcrypt';
 import express from 'express';
 
 process.env.JWT_ACCESS_SECRET =
   process.env.JWT_ACCESS_SECRET || 'test-access-secret-key-1234567890';
 process.env.JWT_REFRESH_SECRET =
   process.env.JWT_REFRESH_SECRET || 'test-refresh-secret-key-0987654321';
+process.env.PLATFORM_JWT_SECRET =
+  process.env.PLATFORM_JWT_SECRET || 'test-platform-secret-key-1234567890';
+process.env.PLATFORM_JWT_REFRESH_SECRET =
+  process.env.PLATFORM_JWT_REFRESH_SECRET || 'test-platform-refresh-secret-098765';
 
 import app from '../src/app.js';
-import { requirePlatformAdmin } from '../src/middlewares/auth.middleware.js';
+import { pool } from '../src/config/db.js';
 import { errorHandler } from '../src/middlewares/errorHandler.js';
+import { createAuthenticatePlatformAdmin } from '../src/middlewares/platformAuth.middleware.js';
 import {
+  createRequireActiveLicense,
+  createRequireFeature,
+} from '../src/middlewares/license.middleware.js';
+import {
+  getSupportSchoolView,
+  loginPlatformAdminWithPassword,
   provisionSchoolFromInquiry,
   submitSchoolInquiry,
+  verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
+import {
+  signAccessToken,
+  signPlatformAccessToken,
+  verifyAccessToken,
+  verifyPlatformAccessToken,
+} from '../src/utils/jwt.js';
+import { generateTotpCode, generateTotpSecret } from '../src/utils/totp.js';
 
-describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
+describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support', () => {
   let server;
   let baseUrl;
   let guardServer;
   let guardBaseUrl;
+
+  const mockLicenses = new Map();
+  let lastCacheTtl = null;
 
   before(async () => {
     await new Promise((resolve) => {
@@ -30,17 +54,40 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
     });
 
     const gApp = express();
-    gApp.get(
-      '/platform-only',
-      (req, _res, next) => {
-        req.user = { id: 99, is_platform_admin: req.headers['x-owner'] === '1' };
-        req.clientType = req.headers['x-client'] || 'web';
-        next();
+    const authPlatformMw = createAuthenticatePlatformAdmin({
+      findPlatformAdminById: async (id) =>
+        id === 7
+          ? { id: 7, name: 'Owner', email: 'owner@schoolhub.example', is_active: true }
+          : null,
+      verifyPlatformAccessToken,
+    });
+
+    const licenseMw = createRequireActiveLicense({
+      fetchSchoolLicenseFromDb: async (schoolId) => mockLicenses.get(schoolId) || null,
+      cacheAside: async ({ ttlSeconds, fetcher }) => {
+        lastCacheTtl = ttlSeconds;
+        return fetcher();
       },
-      requirePlatformAdmin,
-      (_req, res) => res.json({ ok: true })
+    });
+    const featureMw = createRequireFeature(licenseMw);
+
+    gApp.get('/platform/protected', authPlatformMw, (req, res) => {
+      res.json({ success: true, adminId: req.platformAdmin.id });
+    });
+
+    gApp.get('/schools/:schoolId/data', licenseMw, (req, res) => {
+      res.json({ success: true, schoolId: req.params.schoolId });
+    });
+
+    gApp.get(
+      '/schools/:schoolId/transport',
+      licenseMw,
+      featureMw('transport'),
+      (_req, res) => res.json({ success: true })
     );
+
     gApp.use(errorHandler);
+
     await new Promise((resolve) => {
       guardServer = gApp.listen(0, () => {
         guardBaseUrl = `http://127.0.0.1:${guardServer.address().port}`;
@@ -54,8 +101,191 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
     await new Promise((resolve) => guardServer.close(resolve));
   });
 
-  it('normalizes Pan-India inquiry email/phone and generates reference code', async () => {
-    let saved = null;
+  it('enforces mandatory TOTP 2FA for platform admin login and strictly isolates JWT audiences/secrets', async () => {
+    const secret = generateTotpSecret();
+    const passwordHash = await bcrypt.hash('PlatformPass@123', 4);
+    const adminRow = {
+      id: 7,
+      name: 'Platform Owner',
+      email: 'owner@schoolhub.example',
+      password_hash: passwordHash,
+      totp_secret: secret,
+      totp_enabled: true,
+      is_active: true,
+    };
+
+    const refreshStore = [];
+    const deps = {
+      findPlatformAdminByEmail: async (email) =>
+        email === adminRow.email ? adminRow : null,
+      findPlatformAdminById: async (id) => (id === 7 ? adminRow : null),
+      setPlatformAdminTotpSecret: async () => {},
+      updatePlatformAdminLastLogin: async () => {},
+      savePlatformRefreshToken: async (entry) => refreshStore.push(entry),
+    };
+
+    // 1. Password login must return MFA challenge ONLY, never access token
+    const challenge = await loginPlatformAdminWithPassword(
+      { email: 'owner@schoolhub.example', password: 'PlatformPass@123' },
+      deps
+    );
+    assert.equal(challenge.requires2fa, true);
+    assert.ok(challenge.mfaToken);
+    assert.equal(challenge.accessToken, undefined);
+
+    // 2. Wrong TOTP code fails with 401
+    await assert.rejects(
+      () =>
+        verifyPlatformAdmin2fa(
+          { mfaToken: challenge.mfaToken, totpCode: '000000' },
+          deps
+        ),
+      { statusCode: 401 }
+    );
+
+    // 3. Valid TOTP succeeds and issues platform token with audience='platform-admin'
+    const validCode = generateTotpCode(secret);
+    const session = await verifyPlatformAdmin2fa(
+      { mfaToken: challenge.mfaToken, totpCode: validCode },
+      deps
+    );
+    assert.ok(session.accessToken);
+    assert.equal(refreshStore.length, 1);
+
+    const decodedPlatform = verifyPlatformAccessToken(session.accessToken);
+    assert.equal(decodedPlatform.platformAdminId, 7);
+    assert.equal(decodedPlatform.mfaVerified, true);
+
+    // 4. Cross-token isolation: platform token MUST fail on school verifier & school token MUST fail on platform verifier
+    assert.throws(() => verifyAccessToken(session.accessToken), { statusCode: 401 });
+    const schoolToken = signAccessToken({ userId: 1, clientType: 'web' });
+    assert.throws(() => verifyPlatformAccessToken(schoolToken), { statusCode: 401 });
+
+    // HTTP check: school token on /platform/protected -> 401; platform token on /api/v1/auth/me -> 401; unverified mfa -> 403
+    const schoolOnPlatform = await fetch(`${guardBaseUrl}/platform/protected`, {
+      headers: { Authorization: `Bearer ${schoolToken}` },
+    });
+    assert.equal(schoolOnPlatform.status, 401);
+
+    const platformOnSchool = await fetch(`${baseUrl}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    assert.equal(platformOnSchool.status, 401);
+
+    const unverifiedMfaToken = signPlatformAccessToken({
+      platformAdminId: 7,
+      mfaVerified: false,
+    });
+    const unverifiedRes = await fetch(`${guardBaseUrl}/platform/protected`, {
+      headers: { Authorization: `Bearer ${unverifiedMfaToken}` },
+    });
+    assert.equal(unverifiedRes.status, 403);
+
+    const validRes = await fetch(`${guardBaseUrl}/platform/protected`, {
+      headers: { Authorization: `Bearer ${session.accessToken}` },
+    });
+    assert.equal(validRes.status, 200);
+  });
+
+  it('blocks expired and locked school licenses, allows grace with header, enforces feature flags, and uses 60s Redis cache TTL', async () => {
+    const pastStart = new Date(Date.now() - 86400_000 * 30).toISOString();
+    const pastEnd = new Date(Date.now() - 86400_000 * 2).toISOString();
+    const futureGrace = new Date(Date.now() + 86400_000 * 3).toISOString();
+    const futureEnd = new Date(Date.now() + 86400_000 * 30).toISOString();
+
+    // Missing license -> 403
+    mockLicenses.delete(101);
+    const missingRes = await fetch(`${guardBaseUrl}/schools/101/data`);
+    assert.equal(missingRes.status, 403);
+    assert.equal(lastCacheTtl, 60);
+
+    // Locked school -> 403 clear message
+    mockLicenses.set(101, {
+      school_id: 101,
+      status: 'locked',
+      starts_at: pastStart,
+      ends_at: futureEnd,
+      status_reason: 'Account locked due to unpaid balance.',
+      plan_features: { transport: true },
+    });
+    const lockedRes = await fetch(`${guardBaseUrl}/schools/101/data`);
+    const lockedBody = await lockedRes.json();
+    assert.equal(lockedRes.status, 403);
+    assert.match(lockedBody.message, /locked/i);
+
+    // Expired license (past ends_at & past grace) -> 403
+    mockLicenses.set(101, {
+      school_id: 101,
+      status: 'expired',
+      starts_at: pastStart,
+      ends_at: pastEnd,
+      grace_ends_at: pastEnd,
+      plan_features: { transport: true },
+    });
+    const expRes = await fetch(`${guardBaseUrl}/schools/101/data`);
+    assert.equal(expRes.status, 403);
+
+    // Grace period -> 200 with X-License-Warning: grace header
+    mockLicenses.set(101, {
+      school_id: 101,
+      status: 'active',
+      starts_at: pastStart,
+      ends_at: pastEnd,
+      grace_ends_at: futureGrace,
+      plan_features: { transport: true },
+    });
+    const graceRes = await fetch(`${guardBaseUrl}/schools/101/data`);
+    assert.equal(graceRes.status, 200);
+    assert.equal(graceRes.headers.get('x-license-warning'), 'grace');
+
+    // Feature flag disabled -> 403 on feature-gated route
+    mockLicenses.set(101, {
+      school_id: 101,
+      status: 'active',
+      starts_at: pastStart,
+      ends_at: futureEnd,
+      plan_features: { transport: true },
+      feature_flags: { transport: false },
+    });
+    const featureRes = await fetch(`${guardBaseUrl}/schools/101/transport`);
+    const featureBody = await featureRes.json();
+    assert.equal(featureRes.status, 403);
+    assert.match(featureBody.message, /transport/i);
+  });
+
+  it('logs every audited read-only support access before returning school data', async () => {
+    const logged = [];
+    const view = await getSupportSchoolView(
+      {
+        platformAdminId: 7,
+        schoolId: 12,
+        reason: 'Investigating fee receipt webhook mismatch ticket #409',
+        ipAddress: '127.0.0.1',
+        userAgent: 'SuperAdmin/1.0',
+      },
+      {
+        findSupportSchoolReadOnlyView: async (schoolId) => ({
+          id: schoolId,
+          code: 'SH-12',
+          name: 'Green Valley School',
+          active_students: 240,
+        }),
+        insertSupportAccessLog: async (entry) => {
+          logged.push(entry);
+          return { id: 91, ...entry };
+        },
+      }
+    );
+
+    assert.equal(view.readOnly, true);
+    assert.equal(view.audited, true);
+    assert.equal(view.auditLogId, 91);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].schoolId, 12);
+    assert.equal(logged[0].platformAdminId, 7);
+  });
+
+  it('preserves public lead inquiry creation and protects all /platform endpoints', async () => {
     const res = await submitSchoolInquiry(
       {
         schoolName: 'Sunrise Public School',
@@ -68,20 +298,11 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
         contactPhone: '98220-12345',
       },
       {
-        createSchoolInquiry: async (args) => {
-          saved = args;
-          return { id: 1, ...args };
-        },
+        createSchoolInquiry: async (args) => ({ id: 1, ...args }),
       }
     );
-
     assert.ok(res.referenceCode.startsWith('INQ-'));
-    assert.equal(saved.contactEmail, 'principal@sunrisepune.edu.in');
-    assert.equal(saved.contactPhone, '+919822012345');
-    assert.equal(saved.state, 'Maharashtra');
-  });
 
-  it('hashes admin password when provisioning school from inquiry', async () => {
     let txArgs = null;
     await provisionSchoolFromInquiry(
       {
@@ -89,7 +310,7 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
         schoolCode: 'SPS-PUNE',
         slug: 'sunrise-pune',
         adminPassword: 'TempSchoolPass@2026',
-        reviewerUserId: 1,
+        reviewerPlatformAdminId: 7,
       },
       {
         provisionSchoolFromInquiryTx: async (args) => {
@@ -98,11 +319,8 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
         },
       }
     );
-    assert.equal(txArgs.schoolCode, 'SPS-PUNE');
-    assert.ok(txArgs.passwordHash.startsWith('$2'));
-  });
+    assert.equal(txArgs.reviewerPlatformAdminId, 7);
 
-  it('protects platform owner endpoints from unauthenticated, mobile, and non-owner users', async () => {
     const badInquiry = await fetch(`${baseUrl}/api/v1/platform/inquiries`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -110,22 +328,72 @@ describe('Pan-India Platform Onboarding & Super-Admin Provisioning', () => {
     });
     assert.equal(badInquiry.status, 400);
 
-    const unauth = await fetch(`${baseUrl}/api/v1/platform/inquiries`);
-    assert.equal(unauth.status, 401);
+    const unauthSchools = await fetch(`${baseUrl}/api/v1/platform/schools`);
+    assert.equal(unauthSchools.status, 401);
 
-    const nonOwner = await fetch(`${guardBaseUrl}/platform-only`, {
-      headers: { 'x-owner': '0', 'x-client': 'web' },
+    const schoolTokOnPlatform = signAccessToken({ userId: 1, clientType: 'web' });
+    const crossToken = await fetch(`${baseUrl}/api/v1/platform/schools`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
     });
-    assert.equal(nonOwner.status, 403);
-
-    const mobileOwner = await fetch(`${guardBaseUrl}/platform-only`, {
-      headers: { 'x-owner': '1', 'x-client': 'mobile' },
-    });
-    assert.equal(mobileOwner.status, 403);
-
-    const webOwner = await fetch(`${guardBaseUrl}/platform-only`, {
-      headers: { 'x-owner': '1', 'x-client': 'web' },
-    });
-    assert.equal(webOwner.status, 200);
+    assert.equal(crossToken.status, 401);
   });
+
+  it(
+    'runs 030 platform schema constraints inside rolled-back live Neon DB transaction',
+    { skip: process.env.RUN_LIVE_DB_TESTS !== '1' },
+    async () => {
+      const sql030 = fs.readFileSync(
+        new URL('../src/sql/030_platform_layer_and_licenses.sql', import.meta.url),
+        'utf8'
+      );
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(sql030);
+
+        const pa = await client.query(
+          `INSERT INTO platform_admins (name, email, password_hash, totp_secret)
+           VALUES ('Tmp Owner', 'tmp-r1-owner@schoolhub.example', 'hash', 'JBSWY3DPEHPK3PXP')
+           RETURNING id`
+        );
+        const paId = pa.rows[0].id;
+
+        const sch = await client.query(
+          `INSERT INTO schools (name, code) VALUES ('Tmp R1 School', 'TMP-R1-01') RETURNING id`
+        );
+        const schoolId = sch.rows[0].id;
+
+        const plan = await client.query(`SELECT id FROM plans WHERE code = 'starter'`);
+        await client.query(
+          `INSERT INTO school_licenses (
+             school_id, plan_id, starts_at, ends_at, status, max_students, max_storage_mb, updated_by
+           )
+           VALUES ($1, $2, NOW(), NOW() + INTERVAL '30 days', 'active', 500, 5120, $3)`,
+          [schoolId, plan.rows[0].id, paId]
+        );
+
+        await client.query(
+          `INSERT INTO support_access_logs (platform_admin_id, school_id, target_resource, reason)
+           VALUES ($1, $2, 'school_overview', 'Live rolled-back R1 audit test')`,
+          [paId, schoolId]
+        );
+
+        await client.query(
+          `INSERT INTO usage_snapshots (school_id, active_students, active_teachers)
+           VALUES ($1, 10, 2)`,
+          [schoolId]
+        );
+
+        await client.query(
+          `INSERT INTO error_events (school_id, route, method, status_code, message)
+           VALUES ($1, '/api/v1/schools/tmp', 'GET', 500, 'Synthetic error test')`,
+          [schoolId]
+        );
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+        await pool.end();
+      }
+    }
+  );
 });

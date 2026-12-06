@@ -1,7 +1,15 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
-import { login, logout, me, meContexts, mobileLogin, refresh } from './auth.controller.js';
+import {
+  login,
+  logout,
+  me,
+  meContexts,
+  mobileLogin,
+  mobileVerify2fa,
+  refresh,
+} from './auth.controller.js';
 
 const router = Router();
 
@@ -14,6 +22,7 @@ const loginRateLimiter = createRateLimiter({
 
 router.post('/login', loginRateLimiter, login);
 router.post('/mobile/login', loginRateLimiter, mobileLogin);
+router.post('/mobile/verify-2fa', loginRateLimiter, mobileVerify2fa);
 router.post('/refresh', refresh);
 router.post('/logout', logout);
 router.get('/me', authenticate, me);

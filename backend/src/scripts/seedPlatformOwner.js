@@ -2,40 +2,46 @@ import 'dotenv/config';
 import { pathToFileURL } from 'url';
 import bcrypt from 'bcrypt';
 import { pool } from '../config/db.js';
+import { generateTotpSecret } from '../utils/totp.js';
 
 export const seedPlatformOwner = async ({ env = process.env, db = pool } = {}) => {
   if (env.NODE_ENV === 'production') {
     throw new Error('Refusing to run demo platform-owner seed in production');
   }
 
-  const email = (env.PLATFORM_OWNER_EMAIL || 'owner@educampus.in').toLowerCase();
-  const phone = env.PLATFORM_OWNER_PHONE || '+919999000001';
+  const email = (env.PLATFORM_OWNER_EMAIL || 'owner@schoolhub.example').toLowerCase();
   const password = env.DEMO_SEED_PASSWORD || 'DemoPass@123';
   const passwordHash = await bcrypt.hash(password, 10);
+  const totpSecret = env.PLATFORM_OWNER_TOTP_SECRET || generateTotpSecret();
 
   const existing = await db.query(
-    `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
+    `SELECT id, totp_secret FROM platform_admins WHERE LOWER(email) = $1 LIMIT 1`,
     [email]
   );
 
   if (existing.rows[0]) {
     await db.query(
-      `UPDATE users
-       SET name = 'Platform Owner', phone = $2, password_hash = $3, is_active = TRUE, is_platform_admin = TRUE
+      `UPDATE platform_admins
+       SET name = 'Platform Owner',
+           password_hash = $2,
+           totp_secret = COALESCE(totp_secret, $3),
+           totp_enabled = TRUE,
+           is_active = TRUE,
+           updated_at = NOW()
        WHERE id = $1`,
-      [existing.rows[0].id, phone, passwordHash]
+      [existing.rows[0].id, passwordHash, totpSecret]
     );
-    console.log(`Updated Platform Owner account: ${email}`);
+    console.log(`Updated Platform Owner account in platform_admins: ${email}`);
     return { id: existing.rows[0].id, email };
   }
 
   const inserted = await db.query(
-    `INSERT INTO users (name, email, phone, password_hash, is_active, is_platform_admin)
+    `INSERT INTO platform_admins (name, email, password_hash, totp_secret, totp_enabled, is_active)
      VALUES ('Platform Owner', $1, $2, $3, TRUE, TRUE)
      RETURNING id`,
-    [email, phone, passwordHash]
+    [email, passwordHash, totpSecret]
   );
-  console.log(`Seeded Platform Owner account: ${email}`);
+  console.log(`Seeded Platform Owner account in platform_admins: ${email}`);
   return { id: inserted.rows[0].id, email };
 };
 

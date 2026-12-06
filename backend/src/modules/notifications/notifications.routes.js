@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import {
   broadcast,
   createSocialPost,
@@ -11,7 +12,7 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('notifications'));
 
 // Personal notifications
 router.get('/', requireSchoolRole(), getNotifications);

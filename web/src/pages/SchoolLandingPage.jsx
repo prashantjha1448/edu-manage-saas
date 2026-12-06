@@ -43,8 +43,8 @@ export default function SchoolLandingPage() {
       <main className="container" style={{ paddingBlock: '4rem' }}>
         <h1>School Website Not Found</h1>
         <p>No school matches this URL or custom domain.</p>
-        <Link to="/" className="btn btn-primary">
-          Back to Schools Directory
+        <Link to="/login" className="btn btn-primary">
+          Go to School Sign In
         </Link>
       </main>
     );

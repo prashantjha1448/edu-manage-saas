@@ -8,7 +8,6 @@
     "start": "node src/server.js",
     "migrate": "node src/config/migrate.js",
     "seed": "node src/scripts/seed.js",
-    "seed:katihar": "node src/scripts/seedKatiharSchools.js",
     "seed:platform": "node src/scripts/seedPlatformOwner.js",
     "lint": "eslint src tests",
     "format": "prettier --write \"src/**/*.js\" \"tests/**/*.js\"",

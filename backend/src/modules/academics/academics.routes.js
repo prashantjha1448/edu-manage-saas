@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import {
   createCalendarEvent,
   createClassHomework,
@@ -16,7 +17,7 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('academics'));
 
 // Class <-> Subject <-> Teacher mappings
 router.post('/class-subjects', requireSchoolRole('admin'), createClassSubject);

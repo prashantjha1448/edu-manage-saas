@@ -7,6 +7,7 @@ export const cacheKeys = {
   sectionTimetable: (schoolId, academicYearId, sectionId) =>
     `school:${schoolId}:timetable:${academicYearId}:${sectionId}`,
   schoolBusRoutes: (schoolId) => `school:${schoolId}:bus-routes`,
+  schoolLicense: (schoolId) => `school:${schoolId}:license`,
 };
 
 export const cacheAside = async (

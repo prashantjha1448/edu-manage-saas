@@ -76,11 +76,15 @@ const optionalUrlOrEmpty = z
   .optional()
   .transform((v) => (v === '' ? null : v));
 
-export const resolveSchoolQuerySchema = z.object({
-  domain: z.string().trim().min(1).max(150).optional(),
-  slug: z.string().trim().min(1).max(80).optional(),
-  code: z.string().trim().min(1).max(20).optional(),
-});
+export const resolveSchoolQuerySchema = z
+  .object({
+    domain: z.string().trim().min(1).max(150).optional(),
+    slug: z.string().trim().min(1).max(80).optional(),
+    code: z.string().trim().min(1).max(20).optional(),
+  })
+  .refine((d) => Boolean(d.domain || d.slug || d.code), {
+    message: 'domain, slug, or code is required',
+  });
 
 export const updateSchoolBrandingSchema = z.object({
   slug: z

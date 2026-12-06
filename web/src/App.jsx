@@ -2,10 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { TenantProvider, useTenant } from './context/TenantContext.jsx';
-import PlatformDirectoryPage from './pages/PlatformDirectoryPage.jsx';
 
-const ContactSchoolPage = lazy(() => import('./pages/ContactSchoolPage.jsx'));
-const PlatformOwnerPage = lazy(() => import('./pages/PlatformOwnerPage.jsx'));
 const PortalPage = lazy(() => import('./pages/PortalPage.jsx'));
 const SchoolLandingPage = lazy(() => import('./pages/SchoolLandingPage.jsx'));
 const SchoolLoginPage = lazy(() => import('./pages/SchoolLoginPage.jsx'));
@@ -15,7 +12,7 @@ function HomeSwitch() {
   if (activeSite) {
     return <SchoolLandingPage />;
   }
-  return <PlatformDirectoryPage />;
+  return <SchoolLoginPage />;
 }
 
 export default function App() {
@@ -32,8 +29,6 @@ export default function App() {
           >
             <Routes>
               <Route path="/" element={<HomeSwitch />} />
-              <Route path="/contact" element={<ContactSchoolPage />} />
-              <Route path="/platform-admin" element={<PlatformOwnerPage />} />
               <Route path="/s/:slug" element={<SchoolLandingPage />} />
               <Route path="/s/:slug/login" element={<SchoolLoginPage />} />
               <Route path="/login" element={<SchoolLoginPage />} />

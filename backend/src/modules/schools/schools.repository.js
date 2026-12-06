@@ -307,14 +307,6 @@ const SCHOOL_SITE_SELECT = `
   LEFT JOIN school_sites ss ON ss.school_id = s.id
 `;
 
-export const findPublicSchoolsDirectory = async () => {
-  const { rows } = await pool.query(
-    `${SCHOOL_SITE_SELECT}
-     ORDER BY s.id ASC`
-  );
-  return rows;
-};
-
 export const resolvePublicSchoolSite = async ({ domain = null, slug = null, code = null }) => {
   const clauses = [];
   const params = [];
@@ -333,8 +325,7 @@ export const resolvePublicSchoolSite = async ({ domain = null, slug = null, code
   }
 
   if (clauses.length === 0) {
-    const { rows } = await pool.query(`${SCHOOL_SITE_SELECT} ORDER BY s.id ASC LIMIT 1`);
-    return rows[0] || null;
+    return null;
   }
 
   const { rows } = await pool.query(

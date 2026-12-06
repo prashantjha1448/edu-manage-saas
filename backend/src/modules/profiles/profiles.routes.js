@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import {
   getProfile,
   patchProfile,
@@ -14,7 +15,7 @@ globalProfilesRouter.get('/me', getProfile);
 globalProfilesRouter.patch('/me', patchProfile);
 
 const schoolProfilesRouter = Router({ mergeParams: true });
-schoolProfilesRouter.use(authenticate);
+schoolProfilesRouter.use(authenticate, requireSchoolRole(), requireActiveLicense);
 
 schoolProfilesRouter.post('/media/sign-upload', requireSchoolRole(), signCloudinaryUpload);
 schoolProfilesRouter.patch('/teacher-bio', requireSchoolRole('teacher'), patchTeacherBio);

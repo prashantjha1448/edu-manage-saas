@@ -1,12 +1,27 @@
 import { Router } from 'express';
-import { authenticate, requirePlatformAdmin } from '../../middlewares/auth.middleware.js';
+import { authenticatePlatformAdmin } from '../../middlewares/platformAuth.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   createInquiry,
+  getAuditedSupportView,
+  getErrorEvents,
   getInquiries,
+  getPlans,
   getPlatformSchools,
+  getSupportAccessLogs,
+  getUsage,
   patchInquiryStatus,
+  patchLicenseStatus,
+  platformLogin,
+  platformLogout,
+  platformMe,
+  platformRefresh,
+  platformVerify2fa,
+  postPlatformSchool,
+  postSchoolAdmin,
+  postUsageSnapshot,
   provisionInquiry,
+  putSchoolLicense,
 } from './platform.controller.js';
 
 const router = Router();
@@ -18,14 +33,42 @@ const inquiryLimiter = createRateLimiter({
   message: 'Too many inquiry submissions. Please try again shortly.',
 });
 
-// Public Pan-India School Contact & Onboarding Request Endpoint
+const platformAuthLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  prefix: 'rl:platform-auth',
+  message: 'Too many platform sign-in attempts. Please try again shortly.',
+});
+
+// Public Demo Lead Intake (called from landing/ site)
 router.post('/inquiries', inquiryLimiter, createInquiry);
 
-// Platform Owner (Super-Admin) endpoints ONLY
-router.use(authenticate, requirePlatformAdmin);
+// Separate Platform Owner Auth (platform_admins + mandatory TOTP 2FA + separate JWT audience)
+router.post('/auth/login', platformAuthLimiter, platformLogin);
+router.post('/auth/verify-2fa', platformAuthLimiter, platformVerify2fa);
+router.post('/auth/refresh', platformRefresh);
+router.post('/auth/logout', platformLogout);
+
+// Protected Platform Owner endpoints (never accepts school user tokens)
+router.use(authenticatePlatformAdmin);
+
+router.get('/auth/me', platformMe);
+router.get('/plans', getPlans);
+
 router.get('/inquiries', getInquiries);
 router.patch('/inquiries/:inquiryId/status', patchInquiryStatus);
 router.post('/inquiries/:inquiryId/provision', provisionInquiry);
+
 router.get('/schools', getPlatformSchools);
+router.post('/schools', postPlatformSchool);
+router.post('/schools/:schoolId/admins', postSchoolAdmin);
+router.put('/schools/:schoolId/license', putSchoolLicense);
+router.patch('/schools/:schoolId/license/status', patchLicenseStatus);
+router.get('/schools/:schoolId/usage', getUsage);
+router.post('/schools/:schoolId/usage/snapshot', postUsageSnapshot);
+router.get('/schools/:schoolId/support-view', getAuditedSupportView);
+
+router.get('/errors', getErrorEvents);
+router.get('/support-logs', getSupportAccessLogs);
 
 export default router;

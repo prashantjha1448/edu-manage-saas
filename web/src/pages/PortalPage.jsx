@@ -36,10 +36,8 @@ export default function PortalPage() {
   useEffect(() => {
     if (!loading && !isAuthenticated) {
       navigate('/login', { replace: true });
-    } else if (!loading && isAuthenticated && !activeSchoolId && user?.isPlatformAdmin) {
-      navigate('/platform-admin', { replace: true });
     }
-  }, [loading, isAuthenticated, activeSchoolId, user, navigate]);
+  }, [loading, isAuthenticated, navigate]);
 
   useEffect(() => {
     if (currentRoleEntry?.school_code && activeSite?.id !== currentRoleEntry.school_id) {

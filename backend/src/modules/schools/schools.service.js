@@ -9,7 +9,6 @@ import {
   createSubject,
   findAcademicYearsBySchool,
   findClassesBySchool,
-  findPublicSchoolsDirectory,
   findSectionsByClass,
   findSubjectsBySchool,
   registerSchoolWithAdminTx,
@@ -33,7 +32,6 @@ const defaultDeps = {
   findSectionsByClass,
   createSubject,
   findSubjectsBySchool,
-  findPublicSchoolsDirectory,
   resolvePublicSchoolSite,
   upsertSchoolBrandingTx,
   cacheAside,
@@ -175,9 +173,6 @@ export const listSubjects = async (schoolId, deps = defaultDeps) =>
     ttlSeconds: 300,
     fetcher: () => deps.findSubjectsBySchool(schoolId),
   });
-
-export const listPublicSchools = async (deps = defaultDeps) =>
-  deps.findPublicSchoolsDirectory();
 
 export const resolveSchoolLanding = async (query, deps = defaultDeps) => {
   const site = await deps.resolvePublicSchoolSite(query);

@@ -9,7 +9,7 @@ export default function SchoolLoginPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { activeSite, resolveSchool } = useTenant();
-  const { login, isAuthenticated, user } = useAuth();
+  const { login, isAuthenticated } = useAuth();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -26,30 +26,22 @@ export default function SchoolLoginPage() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      if (user?.isPlatformAdmin && !activeSite) {
-        navigate('/platform-admin', { replace: true });
-      } else {
-        navigate('/portal', { replace: true });
-      }
+      navigate('/portal', { replace: true });
     }
-  }, [isAuthenticated, user, activeSite, navigate]);
+  }, [isAuthenticated, navigate]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      const data = await login({
+      await login({
         identifier,
         password,
         schoolCode: schoolCode || activeSite?.code,
         expectedSchoolId: activeSite?.id,
       });
-      if (data?.user?.isPlatformAdmin && !activeSite) {
-        navigate('/platform-admin', { replace: true });
-      } else {
-        navigate('/portal', { replace: true });
-      }
+      navigate('/portal', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -60,7 +52,7 @@ export default function SchoolLoginPage() {
   return (
     <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: '1.5rem' }}>
       <SeoHead
-        title={activeSite ? `Sign In — ${activeSite.name}` : 'Sign In — EduCampus India'}
+        title={activeSite ? `Sign In — ${activeSite.name}` : 'Sign In — SchoolHub Portal'}
         description="Secure school portal sign-in for Admins, Teachers, Parents, Students, Guards, and Drivers."
         robots="noindex, follow"
       />
@@ -158,12 +150,14 @@ export default function SchoolLoginPage() {
           </button>
         </form>
 
-        <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-          <Link to={activeSite ? `/s/${activeSite.slug}` : '/'} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <ArrowLeft size={14} aria-hidden="true" />
-            {activeSite ? 'Back to School Site' : 'Schools Directory'}
-          </Link>
-        </div>
+        {activeSite && (
+          <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+            <Link to={`/s/${activeSite.slug}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              Back to School Site
+            </Link>
+          </div>
+        )}
       </main>
     </div>
   );

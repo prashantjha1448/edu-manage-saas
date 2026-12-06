@@ -1,6 +1,6 @@
 import { pool } from '../../config/db.js';
 
-const USER_AUTH_COLUMNS = 'id, name, email, phone, password_hash, is_active, is_platform_admin';
+const USER_AUTH_COLUMNS = 'id, name, email, phone, password_hash, is_active';
 
 export const findUserByEmail = async (email, db = pool) => {
   const { rows } = await db.query(
@@ -20,7 +20,7 @@ export const findUserByPhone = async (phone, db = pool) => {
 
 export const findUserById = async (userId, db = pool) => {
   const { rows } = await db.query(
-    'SELECT id, name, email, phone, is_active, is_platform_admin FROM users WHERE id = $1',
+    'SELECT id, name, email, phone, is_active FROM users WHERE id = $1',
     [userId]
   );
   return rows[0] || null;

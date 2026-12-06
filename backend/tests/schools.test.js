@@ -112,6 +112,12 @@ describe('School & Academics HTTP Validation & Auth', () => {
       body: JSON.stringify({ heroHeading: 'Hacked' }),
     });
     assert.equal(brandingRes.status, 401);
+
+    const removedDirectoryRes = await fetch(`${baseUrl}/api/v1/schools/public`);
+    assert.equal(removedDirectoryRes.status, 404);
+
+    const emptyResolveRes = await fetch(`${baseUrl}/api/v1/schools/resolve`);
+    assert.equal(emptyResolveRes.status, 400);
   });
 
   it('resolves school white-label site and rejects missing school with 404', async () => {

@@ -1,11 +1,12 @@
 import { ApiError } from '../utils/ApiError.js';
 import { sanitizeLogMessage } from '../utils/logger.js';
+import { recordErrorEvent } from '../modules/platform/platform.repository.js';
 
 export const notFound = (req, res, next) => {
   next(new ApiError(404, `Route not found: ${req.originalUrl}`));
 };
 
-export const errorHandler = (err, _req, res, _next) => {
+export const errorHandler = (err, req, res, _next) => {
   let statusCode = err.statusCode || 500;
   let message = err.message || 'Internal server error';
   const errors = err.errors || [];
@@ -47,7 +48,20 @@ export const errorHandler = (err, _req, res, _next) => {
   }
 
   if (statusCode >= 500) {
-    console.error('[ERROR]', sanitizeLogMessage(err?.message || 'Unexpected error'));
+    const safeMsg = sanitizeLogMessage(err?.message || 'Unexpected error');
+    console.error('[ERROR]', safeMsg);
+    if (process.env.NODE_ENV !== 'test') {
+      Promise.resolve(
+        recordErrorEvent({
+          schoolId: req?.schoolId ?? null,
+          route: req?.originalUrl || req?.url || 'unknown',
+          method: req?.method || 'GET',
+          statusCode,
+          message: safeMsg.slice(0, 500),
+          requestId: req?.requestId || null,
+        })
+      ).catch(() => {});
+    }
     if (process.env.NODE_ENV === 'production') {
       message = 'Internal server error';
     }

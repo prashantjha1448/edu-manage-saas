@@ -1,10 +1,12 @@
-import { loginSchema } from './auth.schema.js';
+import { loginSchema, mobileVerify2faSchema } from './auth.schema.js';
 import {
   getCurrentUser,
   getMyContexts,
+  initiateMobileLoginWith2fa,
   loginWithPassword,
   logoutUser,
   refreshSession,
+  verifyMobileLogin2fa,
 } from './auth.service.js';
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
@@ -46,10 +48,19 @@ export const login = async (req, res) => {
 
 export const mobileLogin = async (req, res) => {
   const payload = loginSchema.parse(req.body);
+  const result = await initiateMobileLoginWith2fa(payload);
 
-  const result = await loginWithPassword({
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+};
+
+export const mobileVerify2fa = async (req, res) => {
+  const payload = mobileVerify2faSchema.parse(req.body);
+
+  const result = await verifyMobileLogin2fa({
     ...payload,
-    clientType: 'mobile',
     userAgent: req.headers['user-agent'],
     ipAddress: req.ip,
   });

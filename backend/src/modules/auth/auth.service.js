@@ -5,9 +5,16 @@ import { detectIdentifierType } from '../../utils/identifier.js';
 import { loginLockout } from '../../utils/loginLockout.js';
 import {
   signAccessToken,
+  signMobile2faToken,
   signRefreshToken,
+  verifyMobile2faToken,
   verifyRefreshToken,
 } from '../../utils/jwt.js';
+import {
+  consumeVerifiedOtp,
+  issueOtp,
+  verifyOtpBeforeConsume,
+} from '../otp/otp.service.js';
 import {
   findRefreshTokenByHash,
   findUserByEmail,
@@ -142,12 +149,110 @@ export const loginWithPassword = async (
       name: user.name,
       email: user.email,
       phone: user.phone,
-      ...(normalizedClientType === 'web' && user.is_platform_admin
-        ? { isPlatformAdmin: true }
-        : {}),
     },
     roles,
     clientType: normalizedClientType,
+    accessToken,
+    refreshToken,
+  };
+};
+
+export const initiateMobileLoginWith2fa = async (
+  { identifier, password, schoolCode },
+  deps = defaultAuthDeps
+) => {
+  const lockout = deps.loginLockout || loginLockout;
+  const lockoutKey = detectIdentifierType(identifier).value;
+  await lockout.assertNotLocked(lockoutKey);
+
+  const user = await resolveUserByIdentifier(identifier, schoolCode, deps);
+
+  if (!user || !user.is_active || !user.password_hash) {
+    await lockout.recordFailure(lockoutKey);
+    throw new ApiError(401, 'Invalid credentials');
+  }
+
+  const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+  if (!isPasswordValid) {
+    await lockout.recordFailure(lockoutKey);
+    throw new ApiError(401, 'Invalid credentials');
+  }
+
+  await lockout.clearFailures(lockoutKey);
+
+  const allRoles = await deps.findUserSchoolRoles(user.id);
+  const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
+
+  if (allRoles.some((r) => r.role === 'admin') && nonAdminRoles.length === 0) {
+    throw new ApiError(403, 'Admin access web par hai');
+  }
+
+  const mfaIdentifier = user.email || user.phone || `user:${user.id}`;
+  const otpResult = await (deps.issueOtp || issueOtp)({
+    identifier: mfaIdentifier,
+    purpose: 'mobile_login_2fa',
+  });
+  const mfaToken = signMobile2faToken({
+    userId: user.id,
+    clientType: 'mobile',
+    mfaIdentifier,
+  });
+
+  return {
+    requires2fa: true,
+    mfaToken,
+    channel: user.phone ? 'phone' : 'email',
+    expiresInSeconds: otpResult.expiresInSeconds,
+    ...(otpResult.devOtp && { devOtp: otpResult.devOtp }),
+  };
+};
+
+export const verifyMobileLogin2fa = async (
+  { mfaToken, otp, userAgent, ipAddress },
+  deps = defaultAuthDeps
+) => {
+  const decoded = verifyMobile2faToken(mfaToken);
+  if (decoded.clientType !== 'mobile' || !decoded.mfaIdentifier) {
+    throw new ApiError(401, 'Invalid mobile 2FA challenge token');
+  }
+
+  const otpId = await (deps.verifyOtpBeforeConsume || verifyOtpBeforeConsume)({
+    identifier: decoded.mfaIdentifier,
+    purpose: 'mobile_login_2fa',
+    otp,
+  });
+  await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
+
+  const user = await deps.findUserById(decoded.userId);
+  if (!user || !user.is_active) {
+    throw new ApiError(401, 'Account not found or inactive');
+  }
+
+  const allRoles = await deps.findUserSchoolRoles(user.id);
+  const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
+  if (allRoles.some((r) => r.role === 'admin') && nonAdminRoles.length === 0) {
+    throw new ApiError(403, 'Admin access web par hai');
+  }
+
+  const { accessToken, refreshToken } = await issueSessionTokens(
+    {
+      userId: user.id,
+      clientType: 'mobile',
+      userAgent,
+      ipAddress,
+    },
+    deps
+  );
+
+  return {
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+    },
+    roles: nonAdminRoles,
+    clientType: 'mobile',
     accessToken,
     refreshToken,
   };
@@ -225,9 +330,6 @@ export const getCurrentUser = async (
       email: user.email,
       phone: user.phone,
       is_active: user.is_active,
-      ...(clientType === 'web' && user.is_platform_admin
-        ? { isPlatformAdmin: true }
-        : {}),
     },
     roles,
     clientType: clientType === 'mobile' ? 'mobile' : 'web',

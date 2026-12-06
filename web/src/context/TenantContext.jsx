@@ -13,32 +13,18 @@ export function applySchoolTheme(site) {
   if (site?.accent_color) {
     root.style.setProperty('--brand-accent', site.accent_color);
   } else {
-    root.style.setProperty('--brand-accent', '#fa5400');
+    root.style.setProperty('--brand-accent', '#0071e3');
   }
   if (site?.name) {
-    document.title = `${site.name} — Official Website & Digital Portal`;
+    document.title = `${site.name} — School Portal`;
   } else {
-    document.title = 'EduCampus India — Complete School Management & White-Label Website SaaS';
+    document.title = 'SchoolHub — School Portal';
   }
 }
 
 export function TenantProvider({ children }) {
-  const [directory, setDirectory] = useState([]);
   const [activeSite, setActiveSite] = useState(null);
-  const [loadingDirectory, setLoadingDirectory] = useState(true);
   const [resolvingSite, setResolvingSite] = useState(false);
-
-  const loadDirectory = useCallback(async () => {
-    setLoadingDirectory(true);
-    try {
-      const res = await apiRequest('/schools/public');
-      setDirectory(res?.data || []);
-    } catch {
-      setDirectory([]);
-    } finally {
-      setLoadingDirectory(false);
-    }
-  }, []);
 
   const resolveSchool = useCallback(async ({ slug, code, domain } = {}) => {
     setResolvingSite(true);
@@ -67,7 +53,6 @@ export function TenantProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    loadDirectory();
     const host = window.location.hostname.toLowerCase();
     const params = new URLSearchParams(window.location.search);
     const qSchool = params.get('school');
@@ -78,20 +63,17 @@ export function TenantProvider({ children }) {
     } else {
       applySchoolTheme(null);
     }
-  }, [loadDirectory, resolveSchool]);
+  }, [resolveSchool]);
 
   return (
     <TenantContext.Provider
       value={{
-        directory,
         activeSite,
         setActiveSite: (site) => {
           setActiveSite(site);
           applySchoolTheme(site);
         },
-        loadingDirectory,
         resolvingSite,
-        loadDirectory,
         resolveSchool,
         clearActiveSite,
       }}
