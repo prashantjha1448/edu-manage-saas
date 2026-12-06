@@ -42,6 +42,8 @@ const initialState = {
   activeTab: 'overview',
   selectedSchoolId: '',
   detailSchoolId: '',
+  schoolStatusFilter: '',
+  systemSubTab: 'tickets',
   sidebarCollapsed: false,
 };
 
@@ -64,6 +66,7 @@ const authSlice = createSlice({
       state.devBypassNotice = false;
       state.loading = false;
       state.detailSchoolId = '';
+      state.schoolStatusFilter = '';
     },
     setActiveTab(state, action) {
       state.activeTab = action.payload;
@@ -77,11 +80,28 @@ const authSlice = createSlice({
     setDetailSchoolId(state, action) {
       state.detailSchoolId = action.payload ? String(action.payload) : '';
     },
+    setSchoolStatusFilter(state, action) {
+      state.schoolStatusFilter = action.payload || '';
+    },
+    setSystemSubTab(state, action) {
+      state.systemSubTab = action.payload || 'tickets';
+    },
     navigateToSchoolDetail(state, action) {
       const id = action.payload ? String(action.payload) : '';
       state.activeTab = 'schools';
       state.selectedSchoolId = id;
       state.detailSchoolId = id;
+    },
+    navigateToSchoolsFilter(state, action) {
+      state.activeTab = 'schools';
+      state.detailSchoolId = '';
+      state.schoolStatusFilter = action.payload || '';
+    },
+    navigateToSystemTab(state, action) {
+      const { subTab = 'tickets', schoolId = '' } = action.payload || {};
+      state.activeTab = 'system';
+      state.systemSubTab = subTab;
+      if (schoolId) state.selectedSchoolId = String(schoolId);
     },
     toggleSidebar(state) {
       state.sidebarCollapsed = !state.sidebarCollapsed;
@@ -114,7 +134,11 @@ export const {
   setActiveTab,
   setSelectedSchoolId,
   setDetailSchoolId,
+  setSchoolStatusFilter,
+  setSystemSubTab,
   navigateToSchoolDetail,
+  navigateToSchoolsFilter,
+  navigateToSystemTab,
   toggleSidebar,
 } = authSlice.actions;
 

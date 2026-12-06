@@ -12,7 +12,9 @@ import {
   getPlans,
   getPlatformSchools,
   getPurchases,
+  getSchoolAuditLogs,
   getSchoolDetails,
+  getSchoolExport,
   getSchoolPurchases,
   getSupportAccessLogs,
   getTickets,
@@ -20,6 +22,7 @@ import {
   patchInquiryStatus,
   patchLicenseStatus,
   patchSchoolAccountManager,
+  patchSchoolProfile,
   patchTicket,
   platformLogin,
   platformLogout,
@@ -83,7 +86,10 @@ router.post('/inquiries/:inquiryId/provision', provisionInquiry);
 router.get('/schools', getPlatformSchools);
 router.post('/schools', postPlatformSchool);
 router.get('/schools/:schoolId/details', getSchoolDetails);
+router.patch('/schools/:schoolId', patchSchoolProfile);
 router.patch('/schools/:schoolId/account-manager', patchSchoolAccountManager);
+router.get('/schools/:schoolId/audit-logs', getSchoolAuditLogs);
+router.get('/schools/:schoolId/export', getSchoolExport);
 router.post('/schools/:schoolId/admins', postSchoolAdmin);
 router.put('/schools/:schoolId/license', putSchoolLicense);
 router.patch('/schools/:schoolId/license/status', patchLicenseStatus);

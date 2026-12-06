@@ -66,6 +66,7 @@ export const platformApi = createApi({
     'Plans',
     'Schools',
     'SchoolDetails',
+    'SchoolAuditLogs',
     'Leads',
     'Purchases',
     'Tickets',
@@ -170,6 +171,27 @@ export const platformApi = createApi({
       providesTags: ['SchoolDetails'],
     }),
 
+    updateSchoolProfile: builder.mutation({
+      query: ({ schoolId, ...body }) => ({
+        url: `/platform/schools/${schoolId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'Analytics'],
+    }),
+
+    getSchoolAuditLogs: builder.query({
+      query: (schoolId) => `/platform/schools/${schoolId}/audit-logs`,
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['SchoolAuditLogs'],
+    }),
+
+    exportSchoolData: builder.query({
+      query: (schoolId) => `/platform/schools/${schoolId}/export`,
+      transformResponse: (res) => res?.data,
+    }),
+
     createSchool: builder.mutation({
       query: (body) => ({ url: '/platform/schools', method: 'POST', body }),
       transformResponse: (res) => res?.data,
@@ -183,7 +205,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'SchoolDetails'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs'],
     }),
 
     createSchoolAdmin: builder.mutation({
@@ -193,7 +215,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'SchoolDetails', 'Analytics'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'Analytics'],
     }),
 
     updateLicense: builder.mutation({
@@ -203,7 +225,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'SchoolDetails', 'Usage', 'Analytics'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'Usage', 'Analytics'],
     }),
 
     patchLicenseStatus: builder.mutation({
@@ -213,7 +235,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'SchoolDetails', 'Usage', 'Analytics'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'Usage', 'Analytics'],
     }),
 
     getPurchases: builder.query({
@@ -357,6 +379,9 @@ export const {
   useGetPlansQuery,
   useGetSchoolsQuery,
   useGetSchoolDetailsQuery,
+  useUpdateSchoolProfileMutation,
+  useGetSchoolAuditLogsQuery,
+  useLazyExportSchoolDataQuery,
   useCreateSchoolMutation,
   useUpdateAccountManagerMutation,
   useCreateSchoolAdminMutation,

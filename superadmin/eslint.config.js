@@ -14,6 +14,8 @@ export default [
         localStorage: 'readonly',
         fetch: 'readonly',
         URLSearchParams: 'readonly',
+        Blob: 'readonly',
+        URL: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         console: 'readonly',

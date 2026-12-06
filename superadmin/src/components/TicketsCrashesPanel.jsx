@@ -13,7 +13,9 @@ import {
 } from '../store/platformApi.js';
 import { compactObject, formatDateTime, statusTone } from '../utils/formatters.js';
 
-export default function TicketsCrashesPanel({ schools }) {
+export default function TicketsCrashesPanel({ schools, view = 'all' }) {
+  const showTickets = view === 'all' || view === 'tickets';
+  const showCrashes = view === 'all' || view === 'crashes';
   const { selectedSchoolId } = useSelector(selectPlatformAuth);
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
@@ -120,9 +122,10 @@ export default function TicketsCrashesPanel({ schools }) {
   return (
     <section aria-label="Support Tickets and Software Crash Monitor">
       {banner && <div className={`sa-banner ${banner.type}`} role="status">{banner.text}</div>}
-      {ticketErr && <div className="sa-banner error" role="alert">{formatApiError(ticketErr)}</div>}
+      {ticketErr && showTickets && <div className="sa-banner error" role="alert">{formatApiError(ticketErr)}</div>}
 
-      <div className="sa-card">
+      {showTickets && (
+        <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 19 }}>
@@ -331,7 +334,8 @@ export default function TicketsCrashesPanel({ schools }) {
           pageSize={PAGE_SIZE}
           onPageChange={setTicketPage}
         />
-      </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(ticketConfirm)}
@@ -351,7 +355,8 @@ export default function TicketsCrashesPanel({ schools }) {
         onCancel={() => setTicketConfirm(null)}
       />
 
-      <div className="sa-card">
+      {showCrashes && (
+        <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 18 }}>
@@ -427,7 +432,8 @@ export default function TicketsCrashesPanel({ schools }) {
             </tbody>
           </table>
         </div>
-      </div>
+        </div>
+      )}
     </section>
   );
 }

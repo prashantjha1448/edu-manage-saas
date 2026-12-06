@@ -238,3 +238,31 @@ export const globalSearchQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(20).default(8),
 });
+
+export const updatePlatformSchoolSchema = z.object({
+  name: z.string().trim().min(2).max(150).optional(),
+  email: z
+    .union([z.string().trim().email().max(150), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  phone: z
+    .union([z.string().trim().min(7).max(20), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
+    .min(2)
+    .max(80)
+    .optional(),
+  customDomain: z
+    .union([z.string().trim().toLowerCase().max(150), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  board: z.string().trim().min(2).max(60).optional(),
+  city: z.string().trim().min(2).max(80).optional(),
+  state: z.string().trim().min(2).max(80).optional(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});

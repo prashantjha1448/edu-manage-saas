@@ -19,6 +19,7 @@ import {
   updateAccountManagerSchema,
   updateInquiryStatusSchema,
   updateLicenseStatusSchema,
+  updatePlatformSchoolSchema,
   updateTicketSchema,
   upsertLicenseSchema,
 } from './platform.schema.js';
@@ -28,7 +29,9 @@ import {
   createAdminForSchool,
   createSchoolForPlatform,
   createSupportTicket,
+  exportSchoolDataForPlatform,
   getPlatformAnalyticsOverview,
+  getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
   getSchoolUsage,
   getSupportSchoolView,
@@ -51,6 +54,7 @@ import {
   snapshotSchoolUsage,
   submitSchoolInquiry,
   updateLicenseStatus,
+  updateSchoolProfileForPlatform,
   verifyPlatformAdmin2fa,
 } from './platform.service.js';
 
@@ -220,6 +224,7 @@ export const putSchoolLicense = async (req, res) => {
     schoolId,
     ...body,
     platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
   });
   res.status(200).json({ success: true, data });
 };
@@ -231,6 +236,7 @@ export const patchLicenseStatus = async (req, res) => {
     schoolId,
     ...body,
     platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
   });
   res.status(200).json({ success: true, data });
 };
@@ -287,7 +293,36 @@ export const getSchoolDetails = async (req, res) => {
 export const patchSchoolAccountManager = async (req, res) => {
   const { schoolId } = schoolParamSchema.parse(req.params);
   const body = updateAccountManagerSchema.parse(req.body);
-  const data = await assignSchoolAccountManager({ schoolId, ...body });
+  const data = await assignSchoolAccountManager({
+    schoolId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const patchSchoolProfile = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = updatePlatformSchoolSchema.parse(req.body);
+  const data = await updateSchoolProfileForPlatform({
+    schoolId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getSchoolAuditLogs = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const data = await getSchoolAuditAndActivityLogs(schoolId);
+  res.status(200).json({ success: true, data });
+};
+
+export const getSchoolExport = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const data = await exportSchoolDataForPlatform(schoolId);
   res.status(200).json({ success: true, data });
 };
 

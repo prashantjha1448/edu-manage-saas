@@ -14,4 +14,8 @@ export const validateEnv = (env = process.env) => {
   if (missing.length > 0) {
     throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
   }
+
+  if (env.NODE_ENV === 'production' && env.ALLOW_DEV_PLATFORM_2FA_BYPASS === 'true') {
+    throw new Error('ALLOW_DEV_PLATFORM_2FA_BYPASS cannot be enabled in production');
+  }
 };

@@ -14,6 +14,7 @@ import {
 import { useTheme } from '../context/ThemeContext.jsx';
 import {
   navigateToSchoolDetail,
+  navigateToSystemTab,
   selectPlatformAuth,
   setActiveTab,
   setSelectedSchoolId,
@@ -109,6 +110,11 @@ export default function EnterpriseLayout({ navItems, children }) {
   function navigateToResult(tab, schoolId, openDetail = false) {
     if (openDetail && schoolId) {
       dispatch(navigateToSchoolDetail(schoolId));
+    } else if (tab === 'tickets' || tab === 'crashes') {
+      dispatch(navigateToSystemTab({ subTab: tab, schoolId }));
+    } else if (tab === 'leads' || tab === 'applications') {
+      dispatch(setSelectedSchoolId(schoolId || ''));
+      dispatch(setActiveTab('applications'));
     } else {
       dispatch(setSelectedSchoolId(schoolId || ''));
       dispatch(setActiveTab(tab));
@@ -295,7 +301,13 @@ export default function EnterpriseLayout({ navItems, children }) {
                         key={n.id}
                         type="button"
                         className="sa-pop-item"
-                        onClick={() => navigateToResult(n.targetTab, n.schoolId, n.targetTab === 'schools')}
+                        onClick={() =>
+                          navigateToResult(
+                            n.category === 'crash' ? 'crashes' : n.targetTab,
+                            n.schoolId,
+                            n.targetTab === 'schools',
+                          )
+                        }
                       >
                         <div>
                           <span className={`sa-badge ${statusTone(n.severity === 'danger' ? 'critical' : n.severity === 'warn' ? 'warn' : 'active')}`}>

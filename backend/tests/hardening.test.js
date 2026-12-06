@@ -31,6 +31,18 @@ describe('Phase 6: Environment, Rate Limiter & Error Hardening', () => {
         CLIENT_URL: 'https://sms.example.com',
       })
     );
+    assert.throws(
+      () =>
+        validateEnv({
+          NODE_ENV: 'production',
+          NEON_DATABASE_URL: 'postgres://localhost/test',
+          JWT_ACCESS_SECRET: 'access',
+          JWT_REFRESH_SECRET: 'refresh',
+          CLIENT_URL: 'https://sms.example.com',
+          ALLOW_DEV_PLATFORM_2FA_BYPASS: 'true',
+        }),
+      /ALLOW_DEV_PLATFORM_2FA_BYPASS cannot be enabled in production/
+    );
   });
 
   it('configures trust proxy for reverse proxy / AWS ALB deployments', () => {

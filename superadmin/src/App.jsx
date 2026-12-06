@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { BarChart3, Building2, CreditCard, Inbox, Ticket } from 'lucide-react';
+import { BarChart3, Building2, CreditCard, FileCheck2, Wrench } from 'lucide-react';
 import { hydratePlatformSession, selectPlatformAuth } from './store/authSlice.js';
 import {
   formatApiError,
@@ -11,17 +11,16 @@ import LoginPage from './pages/LoginPage.jsx';
 import EnterpriseLayout from './components/EnterpriseLayout.jsx';
 import OverviewAnalyticsPanel from './components/OverviewAnalyticsPanel.jsx';
 import SchoolsLicensesPanel from './components/SchoolsLicensesPanel.jsx';
-import PurchasesPanel from './components/PurchasesPanel.jsx';
-import TicketsCrashesPanel from './components/TicketsCrashesPanel.jsx';
 import LeadsPanel from './components/LeadsPanel.jsx';
-import UsageErrorsSupportPanel from './components/UsageErrorsSupportPanel.jsx';
+import PurchasesPanel from './components/PurchasesPanel.jsx';
+import SupportSystemPanel from './components/SupportSystemPanel.jsx';
 
 const TABS = [
   { id: 'overview', label: 'Dashboard', icon: BarChart3 },
-  { id: 'schools', label: 'Schools & Licenses', icon: Building2 },
-  { id: 'billing', label: 'Billing & Payments', icon: CreditCard },
-  { id: 'tickets', label: 'Tickets & Crashes', icon: Ticket },
-  { id: 'leads', label: 'Applications & Audit', icon: Inbox },
+  { id: 'schools', label: 'Schools', icon: Building2 },
+  { id: 'applications', label: 'Applications & Verification', icon: FileCheck2 },
+  { id: 'billing', label: 'Billing & Licenses', icon: CreditCard },
+  { id: 'system', label: 'Support & System', icon: Wrench },
 ];
 
 export default function App() {
@@ -90,18 +89,11 @@ export default function App() {
         />
       )}
 
+      {activeTab === 'applications' && <LeadsPanel plans={plans} />}
+
       {activeTab === 'billing' && <PurchasesPanel schools={schools} plans={plans} />}
 
-      {activeTab === 'tickets' && <TicketsCrashesPanel schools={schools} />}
-
-      {activeTab === 'leads' && (
-        <>
-          <LeadsPanel plans={plans} />
-          <div style={{ marginTop: 18 }}>
-            <UsageErrorsSupportPanel schools={schools} />
-          </div>
-        </>
-      )}
+      {activeTab === 'system' && <SupportSystemPanel schools={schools} />}
     </EnterpriseLayout>
   );
 }

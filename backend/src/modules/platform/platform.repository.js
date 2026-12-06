@@ -563,6 +563,7 @@ export const upsertSchoolLicense = async ({
   featureFlags,
   statusReason = null,
   platformAdminId,
+  ipAddress = null,
 }) => {
   const client = await pool.connect();
   try {
@@ -575,6 +576,16 @@ export const upsertSchoolLicense = async ({
     if (!plan) {
       throw new ApiError(400, `Unknown plan code: ${planCode}`);
     }
+
+    const prevRes = await client.query(
+      `SELECT sl.*, p.code AS plan_code
+       FROM school_licenses sl
+       LEFT JOIN plans p ON p.id = sl.plan_id
+       WHERE sl.school_id = $1
+       LIMIT 1`,
+      [schoolId]
+    );
+    const beforeState = prevRes.rows[0] || null;
 
     const { rows } = await client.query(
       `INSERT INTO school_licenses (
@@ -610,6 +621,38 @@ export const upsertSchoolLicense = async ({
       ]
     );
 
+    await recordAuditLog(
+      {
+        schoolId,
+        actorUserId: null,
+        entityType: 'school_license',
+        entityId: Number(rows[0].id),
+        action: beforeState ? 'platform.license_updated' : 'platform.license_assigned',
+        metadata: {
+          platformAdminId,
+          reason: statusReason || null,
+          before: beforeState
+            ? {
+                planCode: beforeState.plan_code,
+                status: beforeState.status,
+                endsAt: beforeState.ends_at,
+                maxStudents: beforeState.max_students,
+                maxStorageMb: beforeState.max_storage_mb,
+              }
+            : null,
+          after: {
+            planCode: plan.code,
+            status: rows[0].status,
+            endsAt: rows[0].ends_at,
+            maxStudents: rows[0].max_students,
+            maxStorageMb: rows[0].max_storage_mb,
+          },
+        },
+        ipAddress,
+      },
+      client
+    );
+
     await client.query('COMMIT');
     return rows[0];
   } catch (err) {
@@ -629,35 +672,74 @@ export const patchSchoolLicenseStatus = async ({
   maxStorageMb,
   statusReason,
   platformAdminId,
+  ipAddress = null,
 }) => {
-  const { rows } = await pool.query(
-    `UPDATE school_licenses
-     SET status = $2,
-         ends_at = COALESCE($3::timestamptz, ends_at),
-         grace_ends_at = CASE WHEN $4 THEN $5::timestamptz ELSE grace_ends_at END,
-         max_students = COALESCE($6, max_students),
-         max_storage_mb = COALESCE($7, max_storage_mb),
-         status_reason = COALESCE($8, status_reason),
-         updated_by = $9,
-         updated_at = NOW()
-     WHERE school_id = $1
-     RETURNING *`,
-    [
-      schoolId,
-      status,
-      endsAt ?? null,
-      graceEndsAt !== undefined,
-      graceEndsAt ?? null,
-      maxStudents ?? null,
-      maxStorageMb ?? null,
-      statusReason ?? null,
-      platformAdminId,
-    ]
-  );
-  if (!rows[0]) {
-    throw new ApiError(404, 'License not found for this school');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prevRes = await client.query(
+      `SELECT id, status, ends_at, max_students, max_storage_mb
+       FROM school_licenses
+       WHERE school_id = $1
+       LIMIT 1`,
+      [schoolId]
+    );
+    const beforeState = prevRes.rows[0] || null;
+    if (!beforeState) {
+      throw new ApiError(404, 'License not found for this school');
+    }
+
+    const { rows } = await client.query(
+      `UPDATE school_licenses
+       SET status = $2,
+           ends_at = COALESCE($3::timestamptz, ends_at),
+           grace_ends_at = CASE WHEN $4 THEN $5::timestamptz ELSE grace_ends_at END,
+           max_students = COALESCE($6, max_students),
+           max_storage_mb = COALESCE($7, max_storage_mb),
+           status_reason = COALESCE($8, status_reason),
+           updated_by = $9,
+           updated_at = NOW()
+       WHERE school_id = $1
+       RETURNING *`,
+      [
+        schoolId,
+        status,
+        endsAt ?? null,
+        graceEndsAt !== undefined,
+        graceEndsAt ?? null,
+        maxStudents ?? null,
+        maxStorageMb ?? null,
+        statusReason ?? null,
+        platformAdminId,
+      ]
+    );
+
+    await recordAuditLog(
+      {
+        schoolId,
+        actorUserId: null,
+        entityType: 'school_license',
+        entityId: Number(rows[0].id),
+        action: 'platform.license_status_changed',
+        metadata: {
+          platformAdminId,
+          reason: statusReason || null,
+          before: { status: beforeState.status, endsAt: beforeState.ends_at },
+          after: { status: rows[0].status, endsAt: rows[0].ends_at },
+        },
+        ipAddress,
+      },
+      client
+    );
+
+    await client.query('COMMIT');
+    return rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
   }
-  return rows[0];
 };
 
 export const findAllOnboardedSchoolsForOwner = async () => {
@@ -854,22 +936,229 @@ export const updateSchoolAccountManager = async ({
   accountManagerName,
   accountManagerEmail = null,
   accountManagerPhone = null,
+  platformAdminId = null,
+  ipAddress = null,
 }) => {
-  const { rows } = await pool.query(
-    `UPDATE schools
-     SET account_manager_admin_id = $2,
-         account_manager_name = $3,
-         account_manager_email = $4,
-         account_manager_phone = $5
-     WHERE id = $1
-     RETURNING id, name, code, account_manager_admin_id, account_manager_name,
-               account_manager_email, account_manager_phone`,
-    [schoolId, accountManagerAdminId, accountManagerName, accountManagerEmail, accountManagerPhone]
-  );
-  if (!rows[0]) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prev = await client.query(
+      `SELECT id, name, code, account_manager_name, account_manager_email, account_manager_phone
+       FROM schools WHERE id = $1 LIMIT 1`,
+      [schoolId]
+    );
+    if (!prev.rows[0]) {
+      throw new ApiError(404, 'School not found');
+    }
+
+    const { rows } = await client.query(
+      `UPDATE schools
+       SET account_manager_admin_id = $2,
+           account_manager_name = $3,
+           account_manager_email = $4,
+           account_manager_phone = $5
+       WHERE id = $1
+       RETURNING id, name, code, account_manager_admin_id, account_manager_name,
+                 account_manager_email, account_manager_phone`,
+      [schoolId, accountManagerAdminId, accountManagerName, accountManagerEmail, accountManagerPhone]
+    );
+
+    await recordAuditLog(
+      {
+        schoolId,
+        actorUserId: null,
+        entityType: 'school',
+        entityId: Number(schoolId),
+        action: 'platform.account_manager_updated',
+        metadata: {
+          platformAdminId,
+          before: {
+            accountManagerName: prev.rows[0].account_manager_name,
+            accountManagerEmail: prev.rows[0].account_manager_email,
+          },
+          after: {
+            accountManagerName: rows[0].account_manager_name,
+            accountManagerEmail: rows[0].account_manager_email,
+          },
+        },
+        ipAddress,
+      },
+      client
+    );
+
+    await client.query('COMMIT');
+    return rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+export const updatePlatformSchoolProfileTx = async ({
+  schoolId,
+  name,
+  email,
+  phone,
+  slug,
+  customDomain,
+  board,
+  city,
+  state,
+  reason,
+  platformAdminId,
+  ipAddress = null,
+}) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prevRes = await client.query(
+      `SELECT s.id, s.name, s.code, s.email, s.phone,
+              ss.slug, ss.custom_domain, ss.board, ss.city, ss.state
+       FROM schools s
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
+       WHERE s.id = $1
+       LIMIT 1`,
+      [schoolId]
+    );
+    const beforeState = prevRes.rows[0];
+    if (!beforeState) {
+      throw new ApiError(404, 'School not found');
+    }
+
+    const updatedSchoolRes = await client.query(
+      `UPDATE schools
+       SET name = COALESCE($2, name),
+           email = CASE WHEN $3 THEN $4 ELSE email END,
+           phone = CASE WHEN $5 THEN $6 ELSE phone END
+       WHERE id = $1
+       RETURNING id, name, code, email, phone`,
+      [schoolId, name ?? null, email !== undefined, email ?? null, phone !== undefined, phone ?? null]
+    );
+
+    const updatedSiteRes = await client.query(
+      `UPDATE school_sites
+       SET slug = COALESCE($2, slug),
+           custom_domain = CASE WHEN $3 THEN $4 ELSE custom_domain END,
+           board = COALESCE($5, board),
+           city = COALESCE($6, city),
+           state = COALESCE($7, state),
+           updated_at = NOW()
+       WHERE school_id = $1
+       RETURNING slug, custom_domain, board, city, state`,
+      [
+        schoolId,
+        slug ?? null,
+        customDomain !== undefined,
+        customDomain ?? null,
+        board ?? null,
+        city ?? null,
+        state ?? null,
+      ]
+    );
+
+    const afterState = {
+      ...updatedSchoolRes.rows[0],
+      ...(updatedSiteRes.rows[0] || {}),
+    };
+
+    await recordAuditLog(
+      {
+        schoolId,
+        actorUserId: null,
+        entityType: 'school',
+        entityId: Number(schoolId),
+        action: 'platform.school_profile_updated',
+        metadata: {
+          platformAdminId,
+          reason,
+          before: beforeState,
+          after: afterState,
+        },
+        ipAddress,
+      },
+      client
+    );
+
+    await client.query('COMMIT');
+    return afterState;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+export const findSchoolAuditAndActivityLogs = async (schoolId) => {
+  const sch = await pool.query(`SELECT id FROM schools WHERE id = $1 LIMIT 1`, [schoolId]);
+  if (!sch.rows[0]) {
     throw new ApiError(404, 'School not found');
   }
-  return rows[0];
+
+  const { rows } = await pool.query(
+    `SELECT * FROM (
+       SELECT 'audit-' || al.id::text AS id,
+              'audit' AS source,
+              al.action,
+              COALESCE(u.name, 'Platform Admin #' || COALESCE(al.metadata->>'platformAdminId', 'system')) AS actor_name,
+              al.metadata->>'reason' AS reason,
+              al.metadata->'before' AS before_state,
+              al.metadata->'after' AS after_state,
+              al.ip_address,
+              al.created_at
+       FROM audit_logs al
+       LEFT JOIN users u ON u.id = al.actor_user_id
+       WHERE al.school_id = $1
+       UNION ALL
+       SELECT 'support-' || sal.id::text AS id,
+              'support_access' AS source,
+              'platform.support_read_only_view' AS action,
+              pa.name || ' (' || pa.email || ')' AS actor_name,
+              sal.reason,
+              NULL::jsonb AS before_state,
+              jsonb_build_object('targetResource', sal.target_resource) AS after_state,
+              sal.ip_address,
+              sal.created_at
+       FROM support_access_logs sal
+       JOIN platform_admins pa ON pa.id = sal.platform_admin_id
+       WHERE sal.school_id = $1
+     ) timeline
+     ORDER BY created_at DESC
+     LIMIT 100`,
+    [schoolId]
+  );
+
+  return rows;
+};
+
+export const exportSchoolDataBundle = async (schoolId) => {
+  const [details, auditLogs] = await Promise.all([
+    findSchoolFullDetails(schoolId),
+    findSchoolAuditAndActivityLogs(schoolId),
+  ]);
+
+  const sanitizedAdmins = (details.admins || []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    email: a.email,
+    phone: a.phone,
+    isActive: a.is_active,
+    assignedAt: a.assigned_at,
+  }));
+
+  return {
+    exportedAt: new Date().toISOString(),
+    school: details.school,
+    admins: sanitizedAdmins,
+    usageSummary: details.usage,
+    usageSnapshots: details.snapshots,
+    billingHistory: details.purchases,
+    supportTickets: details.tickets,
+    recentErrors: details.recentErrors,
+    auditHistory: auditLogs,
+  };
 };
 
 export const recordSchoolPurchaseTx = async ({
@@ -1315,6 +1604,8 @@ export const findPlatformAnalyticsOverview = async () => {
     mrrSubscriptionsRes,
     modeRes,
     monthlyRevRes,
+    upcomingRenewalsRes,
+    schoolGrowthRes,
     activitiesRes,
   ] = await Promise.all([
     pool.query(
@@ -1423,6 +1714,26 @@ export const findPlatformAnalyticsOverview = async () => {
        ORDER BY DATE_TRUNC('month', paid_at) ASC`
     ),
     pool.query(
+      `SELECT s.id, s.name, s.code, sl.next_due_at, sl.next_due_amount_paise,
+              sl.preferred_payment_mode, p.name AS plan_name
+       FROM school_licenses sl
+       JOIN schools s ON s.id = sl.school_id
+       LEFT JOIN plans p ON p.id = sl.plan_id
+       WHERE sl.status IN ('active', 'grace', 'limited')
+         AND sl.next_due_at IS NOT NULL
+         AND sl.next_due_at BETWEEN NOW() AND NOW() + INTERVAL '30 days'
+       ORDER BY sl.next_due_at ASC
+       LIMIT 12`
+    ),
+    pool.query(
+      `SELECT TO_CHAR(DATE_TRUNC('month', created_at), 'YYYY-MM') AS month,
+              COUNT(*)::int AS new_schools
+       FROM schools
+       WHERE created_at >= DATE_TRUNC('month', NOW()) - INTERVAL '5 months'
+       GROUP BY DATE_TRUNC('month', created_at)
+       ORDER BY DATE_TRUNC('month', created_at) ASC`
+    ),
+    pool.query(
       `SELECT * FROM (
          SELECT 'inquiry' AS kind, reference_code AS code, school_name AS title,
                 status AS subtitle, id::text AS ref_id, created_at
@@ -1508,6 +1819,15 @@ export const findPlatformAnalyticsOverview = async () => {
         revenuePaise: Number(r.revenue_paise || 0),
         transactions: r.transactions,
       })),
+      upcomingRenewals: upcomingRenewalsRes.rows,
+    },
+    schoolGrowth: schoolGrowthRes.rows,
+    actionRequired: {
+      pendingApplications: inquiriesRes.rows[0]?.pending_applications || 0,
+      overduePayments: billingRes.rows[0].overdue_due_count,
+      expiringLicenses: expiringRes.rows[0]?.total_expiring ?? 0,
+      criticalTickets: ticketsRes.rows[0].critical_open_count,
+      crashes24h: crashesRes.rows[0].crashes_24h,
     },
     recentActivities: activitiesRes.rows,
   };

@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
-import { selectPlatformAuth, setDetailSchoolId, setSelectedSchoolId } from '../store/authSlice.js';
+import { ArrowLeft, Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
+import {
+  selectPlatformAuth,
+  setDetailSchoolId,
+  setSchoolStatusFilter,
+  setSelectedSchoolId,
+} from '../store/authSlice.js';
 import {
   formatApiError,
   useCreateSchoolAdminMutation,
@@ -52,9 +57,17 @@ function buildInitialFeatureFlags(planFeatures, existingFlags) {
   return result;
 }
 
+function isExpiringWithin30Days(school) {
+  if (!school.license_ends_at) return false;
+  if (!['active', 'grace', 'limited'].includes(school.license_status)) return false;
+  const endMs = new Date(school.license_ends_at).getTime();
+  const nowMs = Date.now();
+  return endMs >= nowMs && endMs <= nowMs + 30 * 86400000;
+}
+
 export default function SchoolsLicensesPanel({ schools, plans, loading, onReload }) {
   const dispatch = useDispatch();
-  const { detailSchoolId } = useSelector(selectPlatformAuth);
+  const { detailSchoolId, schoolStatusFilter } = useSelector(selectPlatformAuth);
 
   const [createSchool, { isLoading: creatingSchool }] = useCreateSchoolMutation();
   const [updateLicense, { isLoading: savingLicense }] = useUpdateLicenseMutation();
@@ -64,10 +77,11 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const busy = creatingSchool || savingLicense || patchingStatus || addingAdmin;
 
   const [banner, setBanner] = useState(null);
+  const [createViewOpen, setCreateViewOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
   const [statusConfirm, setStatusConfirm] = useState(null);
-  const [showCreateForm, setShowCreateForm] = useState(false);
+
   const [createForm, setCreateForm] = useState({
     schoolName: '',
     schoolCode: '',
@@ -139,8 +153,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         endsAt: toIsoOrUndefined(createForm.endsAt),
       });
       await createSchool(payload).unwrap();
-      setBanner({ type: 'ok', text: `Created school "${createForm.schoolName}" with admin & license.` });
-      setShowCreateForm(false);
+      setBanner({ type: 'ok', text: `Created school "${createForm.schoolName}".` });
+      setCreateViewOpen(false);
       setCreateForm({
         schoolName: '',
         schoolCode: '',
@@ -179,7 +193,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         statusReason: licenseForm.statusReason,
       });
       await updateLicense({ schoolId: editingSchool.id, ...payload }).unwrap();
-      setBanner({ type: 'ok', text: `License updated for ${editingSchool.name}.` });
+      setBanner({ type: 'ok', text: `License updated and audited for ${editingSchool.name}.` });
       setEditingSchool(null);
       setLicenseForm(null);
     } catch (err) {
@@ -242,6 +256,13 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
     : [];
 
   const filteredSchools = schools.filter((s) => {
+    if (schoolStatusFilter === 'active' && s.license_status !== 'active') return false;
+    if (schoolStatusFilter === 'suspended' && !['locked', 'expired'].includes(s.license_status)) return false;
+    if (schoolStatusFilter === 'expiring' && !isExpiringWithin30Days(s)) return false;
+    if (['grace', 'limited', 'locked', 'expired'].includes(schoolStatusFilter) && s.license_status !== schoolStatusFilter) {
+      return false;
+    }
+
     const q = searchText.trim().toLowerCase();
     if (!q) return true;
     return [s.name, s.code, s.slug, s.city, s.account_manager_name, s.primary_admin_name]
@@ -257,7 +278,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
 
   if (detailSchoolId) {
     return (
-      <section aria-label="School Full Details">
+      <section aria-label="School Profile">
         <SchoolDetailPanel
           schoolId={detailSchoolId}
           plans={plans}
@@ -272,52 +293,32 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
     );
   }
 
-  return (
-    <section aria-label="Schools, Handlers and Provided Features">
-      {banner && (
-        <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
-          {banner.text}
-        </div>
-      )}
-
-      <div className="sa-card">
-        <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 19 }}>Tenant Schools, Handlers &amp; Provided Features</h2>
-            <p className="sa-muted" style={{ margin: '4px 0 0' }}>
-              See which team member &amp; school admin handles each school, provided feature flags, dues, and open issues.
-            </p>
+  if (createViewOpen) {
+    return (
+      <section aria-label="Create School Dedicated Flow">
+        <div className="sa-card">
+          <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+            <div className="sa-actions">
+              <button type="button" className="sa-btn" onClick={() => setCreateViewOpen(false)}>
+                <ArrowLeft size={15} aria-hidden="true" />
+                Back to Schools
+              </button>
+              <div>
+                <h1 style={{ margin: 0, fontSize: 20 }}>Register &amp; Provision New School</h1>
+                <p className="sa-muted" style={{ margin: '3px 0 0' }}>
+                  Full 3-step verification documents &amp; 48h passwordless admin invitations arrive in Phases 2 &amp; 4.
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="sa-actions">
-            <input
-              aria-label="Search schools, codes, handlers"
-              placeholder="Search school / handler…"
-              value={searchText}
-              onChange={(e) => {
-                setSearchText(e.target.value);
-                setPage(1);
-              }}
-              style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
-            />
-            <button type="button" className="sa-btn" onClick={onReload} disabled={loading || busy}>
-              <RefreshCw size={15} aria-hidden="true" />
-              Refresh
-            </button>
-            <button
-              type="button"
-              className="sa-btn primary"
-              onClick={() => setShowCreateForm((v) => !v)}
-              disabled={busy}
-            >
-              <Plus size={15} aria-hidden="true" />
-              {showCreateForm ? 'Close Form' : 'Create School'}
-            </button>
-          </div>
-        </div>
 
-        {showCreateForm && (
-          <form className="sa-form" onSubmit={handleCreateSchool} style={{ marginBottom: 20, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-            <h3 style={{ margin: 0, fontSize: 16 }}>New School + Initial Admin + License</h3>
+          {banner && (
+            <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
+              {banner.text}
+            </div>
+          )}
+
+          <form className="sa-form" onSubmit={handleCreateSchool}>
             <div className="sa-form-row">
               <div className="sa-field">
                 <label htmlFor="cs-name">School Name</label>
@@ -332,12 +333,10 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                 <input id="cs-slug" required placeholder="e.g. dps-patna" value={createForm.slug} onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value })} />
               </div>
               <div className="sa-field">
-                <label htmlFor="cs-plan">Plan</label>
+                <label htmlFor="cs-plan">Subscription Plan</label>
                 <select id="cs-plan" value={createForm.planCode} onChange={(e) => setCreateForm({ ...createForm, planCode: e.target.value })}>
                   {plans.map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {p.name} ({p.default_max_students} students)
-                    </option>
+                    <option key={p.code} value={p.code}>{p.name} ({p.default_max_students} students)</option>
                   ))}
                 </select>
               </div>
@@ -376,7 +375,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                 <input id="cs-admin-phone" value={createForm.adminPhone} onChange={(e) => setCreateForm({ ...createForm, adminPhone: e.target.value })} />
               </div>
               <div className="sa-field">
-                <label htmlFor="cs-admin-pw">Temporary Admin Password</label>
+                <label htmlFor="cs-admin-pw">Temporary Admin Password (replaced by invite in Phase 4)</label>
                 <input id="cs-admin-pw" type="password" required minLength={8} value={createForm.adminPassword} onChange={(e) => setCreateForm({ ...createForm, adminPassword: e.target.value })} />
               </div>
             </div>
@@ -393,11 +392,73 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
             </div>
 
             <div className="sa-actions">
-              <button type="submit" className="sa-btn primary" disabled={busy}>Provision School</button>
-              <button type="button" className="sa-btn" onClick={() => setShowCreateForm(false)} disabled={busy}>Cancel</button>
+              <button type="submit" className="sa-btn primary" disabled={busy}>Create School</button>
+              <button type="button" className="sa-btn" onClick={() => setCreateViewOpen(false)} disabled={busy}>Cancel</button>
             </div>
           </form>
-        )}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Schools, Handlers and Provided Features">
+      {banner && (
+        <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
+          {banner.text}
+        </div>
+      )}
+
+      <div className="sa-card">
+        <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 20 }}>Schools</h1>
+            <p className="sa-muted" style={{ margin: '4px 0 0' }}>
+              Click any school name or Details to open its complete School Profile page.
+            </p>
+          </div>
+          <div className="sa-actions">
+            <select
+              aria-label="Filter schools by license status"
+              value={schoolStatusFilter}
+              onChange={(e) => {
+                dispatch(setSchoolStatusFilter(e.target.value));
+                setPage(1);
+              }}
+              style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            >
+              <option value="">All Statuses</option>
+              <option value="active">Active Only</option>
+              <option value="expiring">Expiring (30d)</option>
+              <option value="suspended">Suspended / Expired</option>
+              <option value="grace">Grace</option>
+              <option value="limited">Limited</option>
+            </select>
+            <input
+              aria-label="Search schools, codes, handlers"
+              placeholder="Search school / handler…"
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setPage(1);
+              }}
+              style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            />
+            <button type="button" className="sa-btn" onClick={onReload} disabled={loading || busy}>
+              <RefreshCw size={15} aria-hidden="true" />
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="sa-btn primary"
+              onClick={() => setCreateViewOpen(true)}
+              disabled={busy}
+            >
+              <Plus size={15} aria-hidden="true" />
+              New School
+            </button>
+          </div>
+        </div>
 
         <div className="sa-table-wrap">
           <table className="sa-table">
@@ -425,18 +486,30 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                   return (
                     <tr key={school.id}>
                       <td>
-                        <strong>{school.name}</strong>
-                        <div className="sa-muted">
-                          {school.code} · {school.slug || '—'}
-                        </div>
-                        <div className="sa-muted">
-                          {[school.board, school.city, school.state].filter(Boolean).join(' · ')}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dispatch(setSelectedSchoolId(school.id));
+                            dispatch(setDetailSchoolId(school.id));
+                          }}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            font: 'inherit',
+                            fontWeight: 700,
+                            color: 'var(--blue)',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          {school.name}
+                        </button>
+                        <div className="sa-muted">{school.code} · {school.slug || '—'}</div>
+                        <div className="sa-muted">{[school.board, school.city, school.state].filter(Boolean).join(' · ')}</div>
                       </td>
                       <td>
-                        <div>
-                          <strong>Mgr:</strong> {school.account_manager_name || 'Unassigned'}
-                        </div>
+                        <div><strong>Mgr:</strong> {school.account_manager_name || 'Unassigned'}</div>
                         <div className="sa-muted">
                           <strong>Admin ({school.school_admins_count ?? 0}):</strong>{' '}
                           {school.primary_admin_name || '—'}
@@ -451,9 +524,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                           {enabledFeatures.length === 0 ? (
                             <span className="sa-muted">—</span>
                           ) : (
-                            enabledFeatures.map((f) => (
-                              <span key={f.key} className="sa-chip">{f.key}</span>
-                            ))
+                            enabledFeatures.map((f) => <span key={f.key} className="sa-chip">{f.key}</span>)
                           )}
                         </div>
                       </td>
@@ -513,11 +584,11 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                           {school.license_status !== 'locked' ? (
                             <button type="button" className="sa-btn danger" onClick={() => handleQuickStatus(school, 'locked')} disabled={busy}>
                               <Lock size={14} aria-hidden="true" />
-                              Lock
+                              Suspend
                             </button>
                           ) : (
                             <button type="button" className="sa-btn primary" onClick={() => handleQuickStatus(school, 'active')} disabled={busy}>
-                              Unlock
+                              Reactivate
                             </button>
                           )}
                           <button type="button" className="sa-btn" onClick={() => handleQuickStatus(school, 'limited')} disabled={busy}>
@@ -533,39 +604,22 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
             </tbody>
           </table>
         </div>
-        <PaginationControls
-          totalItems={totalFiltered}
-          page={safePage}
-          pageSize={PAGE_SIZE}
-          onPageChange={setPage}
-        />
+        <PaginationControls totalItems={totalFiltered} page={safePage} pageSize={PAGE_SIZE} onPageChange={setPage} />
       </div>
 
       <ConfirmDialog
         open={Boolean(statusConfirm)}
-        title={
-          statusConfirm
-            ? `Change license status for ${statusConfirm.school.name}?`
-            : ''
-        }
+        title={statusConfirm ? `Change license status for ${statusConfirm.school.name}?` : ''}
         description={
           statusConfirm
             ? `This will mark "${statusConfirm.school.name}" as ${statusConfirm.nextStatus.toUpperCase()}. Historical records remain preserved.`
             : ''
         }
-        confirmLabel={
-          statusConfirm?.nextStatus === 'locked'
-            ? 'Suspend / Lock School'
-            : `Set ${statusConfirm?.nextStatus || 'status'}`
-        }
+        confirmLabel={statusConfirm?.nextStatus === 'locked' ? 'Suspend School' : `Set ${statusConfirm?.nextStatus || 'status'}`}
         tone={statusConfirm?.nextStatus === 'locked' ? 'danger' : 'primary'}
         withReason
         reasonLabel="Audit Reason (min 3 chars)"
-        defaultReason={
-          statusConfirm?.nextStatus === 'locked'
-            ? 'Overdue subscription invoice'
-            : 'Manual owner adjustment'
-        }
+        defaultReason={statusConfirm?.nextStatus === 'locked' ? 'Overdue subscription invoice' : 'Manual owner adjustment'}
         minReasonLength={3}
         onConfirm={confirmQuickStatus}
         onCancel={() => setStatusConfirm(null)}
@@ -617,8 +671,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               <input id="lic-grace" type="datetime-local" value={licenseForm.graceEndsAt} onChange={(e) => setLicenseForm({ ...licenseForm, graceEndsAt: e.target.value })} />
             </div>
             <div className="sa-field">
-              <label htmlFor="lic-reason">Status Reason (optional)</label>
-              <input id="lic-reason" placeholder="e.g. Annual renewal extended" value={licenseForm.statusReason} onChange={(e) => setLicenseForm({ ...licenseForm, statusReason: e.target.value })} />
+              <label htmlFor="lic-reason">Audit Reason (required for history)</label>
+              <input id="lic-reason" required minLength={3} placeholder="e.g. Annual renewal extended" value={licenseForm.statusReason} onChange={(e) => setLicenseForm({ ...licenseForm, statusReason: e.target.value })} />
             </div>
           </div>
 
@@ -633,10 +687,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                     onChange={(e) =>
                       setLicenseForm({
                         ...licenseForm,
-                        featureFlags: {
-                          ...licenseForm.featureFlags,
-                          [flagKey]: e.target.checked,
-                        },
+                        featureFlags: { ...licenseForm.featureFlags, [flagKey]: e.target.checked },
                       })
                     }
                   />
@@ -682,7 +733,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               <input id="adm-phone" value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })} />
             </div>
             <div className="sa-field">
-              <label htmlFor="adm-pw">Temporary Password</label>
+              <label htmlFor="adm-pw">Temporary Password (replaced by invite in Phase 4)</label>
               <input id="adm-pw" type="password" required minLength={8} value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} />
             </div>
           </div>

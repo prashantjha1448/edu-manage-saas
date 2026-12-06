@@ -23,12 +23,14 @@ import {
   createSchoolInquiry,
   findActivePlans,
   findAllOnboardedSchoolsForOwner,
+  exportSchoolDataBundle,
   findErrorEvents,
   findPlatformAdminByEmail,
   findPlatformAdminById,
   findPlatformAnalyticsOverview,
   findPlatformNotifications,
   findPlatformRefreshTokenByHash,
+  findSchoolAuditAndActivityLogs,
   findSchoolBillingHistory,
   findSchoolFullDetails,
   findSchoolInquiries,
@@ -47,6 +49,7 @@ import {
   searchPlatformEntities,
   setPlatformAdminTotpSecret,
   updatePlatformAdminLastLogin,
+  updatePlatformSchoolProfileTx,
   updateSchoolAccountManager,
   updateSchoolInquiryStatus,
   updateSupportTicket,
@@ -83,7 +86,9 @@ const defaultDeps = {
   findErrorEvents,
   findPlatformAnalyticsOverview,
   findSchoolBillingHistory,
+  findSchoolAuditAndActivityLogs,
   findSchoolFullDetails,
+  exportSchoolDataBundle,
   insertSupportAccessLog,
   insertSupportTicket,
   findSupportAccessLogs,
@@ -92,6 +97,7 @@ const defaultDeps = {
   findPlatformNotifications,
   recordSchoolPurchaseTx,
   searchPlatformEntities,
+  updatePlatformSchoolProfileTx,
   updateSchoolAccountManager,
   updateSupportTicket,
   invalidateCache,
@@ -426,7 +432,30 @@ export const assignSchoolAccountManager = async (params, deps = defaultDeps) =>
     accountManagerPhone: params.accountManagerPhone
       ? normalizePhone(params.accountManagerPhone)
       : null,
+    platformAdminId: params.platformAdminId ?? null,
+    ipAddress: params.ipAddress ?? null,
   });
+
+export const updateSchoolProfileForPlatform = async (params, deps = defaultDeps) =>
+  deps.updatePlatformSchoolProfileTx({
+    ...params,
+    name: params.name ? params.name.trim() : undefined,
+    email: params.email ? normalizeEmail(params.email) : params.email,
+    phone: params.phone ? normalizePhone(params.phone) : params.phone,
+    slug: params.slug ? params.slug.trim().toLowerCase() : undefined,
+    customDomain:
+      params.customDomain === null
+        ? null
+        : params.customDomain
+          ? params.customDomain.trim().toLowerCase()
+          : undefined,
+  });
+
+export const getSchoolAuditAndActivityLogs = async (schoolId, deps = defaultDeps) =>
+  deps.findSchoolAuditAndActivityLogs(schoolId);
+
+export const exportSchoolDataForPlatform = async (schoolId, deps = defaultDeps) =>
+  deps.exportSchoolDataBundle(schoolId);
 
 const generateInvoiceNumber = () => {
   const rand = crypto.randomBytes(3).toString('hex').toUpperCase();

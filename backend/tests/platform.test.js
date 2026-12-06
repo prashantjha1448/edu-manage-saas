@@ -24,7 +24,9 @@ import {
 import {
   assignSchoolAccountManager,
   createSupportTicket,
+  exportSchoolDataForPlatform,
   getPlatformAnalyticsOverview,
+  getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
   getSupportSchoolView,
   listPlatformNotifications,
@@ -34,6 +36,7 @@ import {
   recordSchoolPurchase,
   searchPlatform,
   submitSchoolInquiry,
+  updateSchoolProfileForPlatform,
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
 import {
@@ -41,7 +44,10 @@ import {
   computeNormalizedMrrPaise,
   escapeLikePattern,
 } from '../src/modules/platform/platform.repository.js';
-import { globalSearchQuerySchema } from '../src/modules/platform/platform.schema.js';
+import {
+  globalSearchQuerySchema,
+  updatePlatformSchoolSchema,
+} from '../src/modules/platform/platform.schema.js';
 import {
   signAccessToken,
   signPlatformAccessToken,
@@ -415,6 +421,26 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
     });
     assert.equal(schoolOnAnalytics.status, 401);
 
+    const schoolOnEdit = await fetch(`${baseUrl}/api/v1/platform/schools/1`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${schoolTokOnPlatform}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Tamper', reason: 'test' }),
+    });
+    assert.equal(schoolOnEdit.status, 401);
+
+    const schoolOnAudit = await fetch(`${baseUrl}/api/v1/platform/schools/1/audit-logs`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnAudit.status, 401);
+
+    const schoolOnExport = await fetch(`${baseUrl}/api/v1/platform/schools/1/export`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnExport.status, 401);
+
     const unauthSchoolTickets = await fetch(`${baseUrl}/api/v1/schools/1/admin/support-tickets`);
     assert.equal(unauthSchoolTickets.status, 401);
   });
@@ -613,6 +639,50 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
     });
     assert.equal(dedupedNotifs.length, 2);
     assert.match(dedupedNotifs[0].detail, /4x in 24h/);
+
+    // Phase 1: school profile edit schema requires audit reason & service normalizes fields
+    assert.throws(() => updatePlatformSchoolSchema.parse({ name: 'Valid Name', reason: 'ab' }));
+    const parsedEdit = updatePlatformSchoolSchema.parse({
+      name: '  Delhi Public School  ',
+      slug: 'DPS-PATNA',
+      email: 'info@dps.example',
+      reason: 'Updated verified email',
+    });
+    assert.equal(parsedEdit.slug, 'dps-patna');
+
+    const updatedProfile = await updateSchoolProfileForPlatform(
+      {
+        schoolId: 9,
+        name: '  Delhi Public School ',
+        email: 'INFO@DPS.EXAMPLE',
+        phone: '9876543210',
+        slug: 'DPS-PATNA',
+        reason: 'Updated contact info',
+        platformAdminId: 7,
+      },
+      {
+        updatePlatformSchoolProfileTx: async (args) => args,
+      }
+    );
+    assert.equal(updatedProfile.email, 'info@dps.example');
+    assert.equal(updatedProfile.slug, 'dps-patna');
+
+    const auditFeed = await getSchoolAuditAndActivityLogs(9, {
+      findSchoolAuditAndActivityLogs: async () => [
+        { id: 'audit-1', action: 'platform.school_profile_updated', reason: 'Updated contact info' },
+      ],
+    });
+    assert.equal(auditFeed.length, 1);
+
+    const exported = await exportSchoolDataForPlatform(9, {
+      exportSchoolDataBundle: async () => ({
+        exportedAt: '2026-12-06T12:00:00Z',
+        school: { id: 9, code: 'DPS-PATNA' },
+        admins: [{ id: 1, name: 'Admin', email: 'admin@dps.example' }],
+      }),
+    });
+    assert.equal(exported.school.code, 'DPS-PATNA');
+    assert.equal(exported.admins[0].password_hash, undefined);
   });
 
   it(
@@ -713,6 +783,13 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
           [schoolId]
         );
         assert.equal(expiredOverdue.rows.length, 0);
+
+        // Verify platform audit insert with actor_user_id IS NULL works on 014_audit_logs
+        await client.query(
+          `INSERT INTO audit_logs (school_id, actor_user_id, entity_type, entity_id, action, metadata)
+           VALUES ($1, NULL, 'school', $1, 'platform.school_profile_updated', '{"reason":"Live tx check"}'::jsonb)`,
+          [schoolId]
+        );
       } finally {
         await client.query('ROLLBACK');
         client.release();
