@@ -13,6 +13,17 @@ export interface FaqItem {
   answer: string;
 }
 
+export interface StepItem {
+  number: string;
+  title: string;
+  description: string;
+}
+
+export interface BenefitCardItem {
+  title: string;
+  description: string;
+}
+
 export interface PartnerPlaceholder {
   id: string;
   badge: string;
@@ -21,10 +32,17 @@ export interface PartnerPlaceholder {
   isPlaceholder: true;
 }
 
+export interface MediaAsset {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+}
+
 /**
- * Single source of truth for brand identity, navigation, footer links,
+ * Single source of truth for brand identity, copy, navigation, footer links,
  * FAQ content (shared cleanly between visible UI and FAQPage JSON-LD),
- * and placeholder partner tiles. Change brandName/siteUrl in this file only.
+ * placeholder partner tiles, and product screenshot slots.
  */
 export const siteConfig = {
   brandName: "SchoolHub",
@@ -43,6 +61,82 @@ export const siteConfig = {
     { label: "Benefits", href: "/#why" },
     { label: "Schools", href: "/#partners" },
   ] satisfies NavLink[],
+  hero: {
+    headline: "School management, beautifully simple.",
+    lead: "SchoolHub is one calm app for attendance, homework, results, fees and transport, for every school, teacher, parent and student.",
+    secondaryCtaLabel: "See how it works",
+    secondaryCtaHref: "/#how",
+  },
+  howItWorks: {
+    heading: "Up and running in four steps.",
+    steps: [
+      {
+        number: "1",
+        title: "Add your school.",
+        description:
+          "Create your school, classes, sections and subjects in minutes.",
+      },
+      {
+        number: "2",
+        title: "Invite your people.",
+        description:
+          "Teachers, students, parents, guards and drivers join with one login each.",
+      },
+      {
+        number: "3",
+        title: "Run the day.",
+        description:
+          "Mark attendance, share homework, enter marks and collect fees from one place.",
+      },
+      {
+        number: "4",
+        title: "Stay in sync.",
+        description:
+          "Parents and students see updates the moment they happen, on their phone.",
+      },
+    ] satisfies StepItem[],
+  },
+  benefits: {
+    revealStatement:
+      "One app for the whole school. Less paperwork, fewer phone calls, and everyone knows what is happening today.",
+    cards: [
+      {
+        title: "One login, every role.",
+        description:
+          "A teacher who is also a parent switches accounts with a tap.",
+      },
+      {
+        title: "Less paperwork.",
+        description:
+          "Attendance, marks and fee receipts are recorded once and found instantly.",
+      },
+      {
+        title: "Private by design.",
+        description:
+          "Each school’s data stays separate, and people see only what their role allows.",
+      },
+      {
+        title: "Made for phones.",
+        description:
+          "Parents, teachers and drivers get everything they need on Android.",
+      },
+    ] satisfies BenefitCardItem[],
+  },
+  partners: {
+    heading: "Schools that run on SchoolHub.",
+    screenReaderSummary: "Partner schools using SchoolHub appear here.",
+    /** PLACEHOLDER partner tiles until verified partner schools and logos are added */
+    placeholders: [
+      { id: "sample-a", badge: "A", name: "Partner school", isPlaceholder: true },
+      { id: "sample-b", badge: "B", name: "Partner school", isPlaceholder: true },
+      { id: "sample-c", badge: "C", name: "Partner school", isPlaceholder: true },
+      { id: "sample-d", badge: "D", name: "Partner school", isPlaceholder: true },
+      { id: "sample-e", badge: "E", name: "Partner school", isPlaceholder: true },
+      { id: "sample-f", badge: "F", name: "Partner school", isPlaceholder: true },
+      { id: "sample-g", badge: "G", name: "Partner school", isPlaceholder: true },
+      { id: "sample-h", badge: "H", name: "Partner school", isPlaceholder: true },
+    ] satisfies PartnerPlaceholder[],
+  },
   footerColumns: [
     {
       heading: "SchoolHub",
@@ -90,21 +184,10 @@ export const siteConfig = {
         "Yes. Parents see dues for each child and pay online, and the school receives a receipt for every payment.",
     },
   ] satisfies FaqItem[],
-  /** Replace these placeholder tiles through this single data file when real school partners onboard */
-  partnerPlaceholders: [
-    { id: "sample-a", badge: "A", name: "Partner school", isPlaceholder: true },
-    { id: "sample-b", badge: "B", name: "Partner school", isPlaceholder: true },
-    { id: "sample-c", badge: "C", name: "Partner school", isPlaceholder: true },
-    { id: "sample-d", badge: "D", name: "Partner school", isPlaceholder: true },
-    { id: "sample-e", badge: "E", name: "Partner school", isPlaceholder: true },
-    { id: "sample-f", badge: "F", name: "Partner school", isPlaceholder: true },
-    { id: "sample-g", badge: "G", name: "Partner school", isPlaceholder: true },
-    { id: "sample-h", badge: "H", name: "Partner school", isPlaceholder: true },
-  ] satisfies PartnerPlaceholder[],
   mediaSlots: {
-    /** Replace null with real product screenshot/video path later through this single data file */
-    webAdminPreview: null as { src: string; alt: string; width: number; height: number } | null,
-    mobileAppPreview: null as { src: string; alt: string; width: number; height: number } | null,
+    /** Replace null with real product screenshot metadata later through this single data file */
+    webAdminPreview: null as MediaAsset | null,
+    mobileAppPreview: null as MediaAsset | null,
   },
   locales: {
     defaultLocale: "en",

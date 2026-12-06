@@ -62,7 +62,7 @@
 
 html {
   margin: 0;
-  scroll-padding-top: calc(64px + env(safe-area-inset-top, 0px));
+  scroll-padding-top: env(safe-area-inset-top, 0px);
 }
 
 html.lenis,
@@ -273,7 +273,11 @@ a {
   color: var(--blue);
 }
 
-/* Core Typography & Layout matching prototype */
+/* Shared Section Container & Typography */
+section {
+  position: relative;
+}
+
 .wrap {
   max-width: 1080px;
   margin: 0 auto;
@@ -312,6 +316,277 @@ h2 {
   flex-wrap: wrap;
 }
 
+/* Section 1: Hero & Vision Pro Device Stage */
+.hero {
+  height: 100svh;
+  min-height: 660px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: calc(96px + env(safe-area-inset-top, 0px)) 22px 0;
+}
+
+.hero-in {
+  position: relative;
+  z-index: 2;
+}
+
+.device {
+  position: absolute;
+  left: 50%;
+  bottom: -6%;
+  width: min(940px, 92vw);
+  transform: translateX(-50%);
+  will-change: transform;
+}
+
+.win {
+  aspect-ratio: 16/10;
+  border-radius: 22px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 50px 120px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 22% 1fr;
+  will-change: transform;
+}
+
+.win-media {
+  aspect-ratio: 16/10;
+  border-radius: 22px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 50px 120px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+  position: relative;
+}
+
+.win-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sb {
+  background: rgba(127, 127, 127, 0.08);
+  padding: 16px 12px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.sb b,
+.mn b {
+  display: block;
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.25);
+}
+
+.sb b:first-child {
+  background: var(--blue);
+  width: 70%;
+}
+
+.mn {
+  padding: 18px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.mn .t {
+  height: 18px;
+  width: 40%;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.3);
+}
+
+.st {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.st i {
+  height: 70px;
+  border-radius: 14px;
+  background: var(--grad);
+  opacity: 0.85;
+}
+
+.st i:nth-child(2) {
+  background: #30d158;
+}
+
+.st i:nth-child(3) {
+  background: #ff9f0a;
+}
+
+.ch {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  height: 90px;
+}
+
+.ch i {
+  flex: 1;
+  border-radius: 6px 6px 0 0;
+  background: rgba(127, 127, 127, 0.3);
+}
+
+.phone {
+  position: absolute;
+  right: -1%;
+  bottom: 8%;
+  width: 21%;
+  aspect-ratio: 9/18;
+  border-radius: 28px;
+  background: var(--card);
+  border: 6px solid #1d1d1f;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+  padding: 14px 10px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  will-change: transform, opacity;
+  overflow: hidden;
+}
+
+.phone img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.phone b {
+  display: block;
+  height: 9px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, 0.3);
+}
+
+.phone i {
+  display: block;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--grad);
+}
+
+/* Section 2: Four Steps Pinned Showcase */
+#how {
+  height: 100svh;
+  min-height: 560px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+}
+
+.how-h {
+  position: absolute;
+  top: calc(84px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  text-align: center;
+  padding: 0 22px;
+}
+
+.sw {
+  position: relative;
+  width: min(1000px, 88vw);
+  height: min(60vh, 460px);
+}
+
+.step {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  align-items: center;
+}
+
+.step:not(:first-child) {
+  opacity: 0;
+}
+
+.num {
+  font-size: clamp(110px, 22vw, 300px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.step h3 {
+  font-size: clamp(28px, 4vw, 48px);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+
+.step p {
+  color: var(--mute);
+  font-size: clamp(17px, 2vw, 22px);
+  margin-top: 12px;
+  max-width: 22em;
+}
+
+.bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -34px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  transform-origin: left;
+  transform: scaleX(0);
+  border-radius: 3px;
+}
+
+/* Section 3: Benefits Scrub Reveal + Cards */
+#why {
+  padding: 140px 0 100px;
+}
+
+.reveal {
+  font-size: clamp(28px, 4.8vw, 60px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  max-width: 15em;
+  margin: 0;
+}
+
+.reveal span {
+  display: inline-block;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-top: 90px;
+}
+
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -332,45 +607,141 @@ h2 {
   margin: 10px 0 0;
 }
 
-/* L0 Preview Shell */
-.l0-main {
-  padding-top: calc(52px + env(safe-area-inset-top, 0px));
-}
-
-.l0-hero {
-  min-height: calc(100svh - 52px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+/* Section 4: Partner Schools Infinite Marquee */
+#partners {
+  padding: 90px 0;
   text-align: center;
-  padding: 64px 22px;
+  overflow: hidden;
 }
 
-.l0-bands {
-  display: grid;
-  gap: 24px;
-  padding: 40px 0 96px;
+.marq {
+  margin-top: 44px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
 }
 
-.l0-band {
-  background: var(--card);
+.track {
+  display: flex;
+  gap: 14px;
+  width: max-content;
+  will-change: transform;
+}
+
+.p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 26px;
+  border-radius: 999px;
   border: 1px solid var(--line);
-  border-radius: 24px;
-  padding: 40px 32px;
+  background: var(--card);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.l0-band h2 {
-  font-size: clamp(24px, 3vw, 36px);
+.p i {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--grad);
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  font-size: 14px;
+  font-style: normal;
 }
 
-.l0-band p {
-  color: var(--mute);
-  margin: 12px 0 0;
-  max-width: 44em;
+/* Reduced motion: disable pinning/scrub & keep all steps/text visible */
+@media (prefers-reduced-motion: reduce) {
+  .hero {
+    height: auto;
+    min-height: 0;
+    padding-bottom: 64px;
+  }
+  .device {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    margin: 48px auto 0;
+  }
+  #how {
+    height: auto;
+    padding: 100px 0;
+  }
+  .sw {
+    height: auto;
+  }
+  .step {
+    position: static;
+    opacity: 1 !important;
+    margin-bottom: 56px;
+  }
+  .step:last-of-type {
+    margin-bottom: 0;
+  }
+  .how-h {
+    position: static;
+    margin-bottom: 40px;
+  }
+  .bar {
+    display: none;
+  }
+  .marq {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .track {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    padding: 0 22px;
+  }
+  .track .p-clone {
+    display: none;
+  }
 }
 
-/* Footer matching prototype */
+.rm .hero {
+  height: auto;
+  min-height: 0;
+  padding-bottom: 64px;
+}
+
+.rm .device {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  margin: 48px auto 0;
+}
+
+.rm #how {
+  height: auto;
+  padding: 100px 0;
+}
+
+.rm .sw {
+  height: auto;
+}
+
+.rm .step {
+  position: static;
+  opacity: 1 !important;
+  margin-bottom: 56px;
+}
+
+.rm .how-h {
+  position: static;
+  margin-bottom: 40px;
+}
+
+.rm .bar {
+  display: none;
+}
+
+/* Section 5: Footer matching prototype */
 .site-footer {
   background: var(--card);
   border-top: 1px solid var(--line);
@@ -485,7 +856,21 @@ h2 {
     display: inline-flex;
   }
 
-  .l0-band {
-    padding: 28px 20px;
+  .step {
+    grid-template-columns: 1fr;
+    gap: 0;
+    align-content: center;
+  }
+
+  .num {
+    font-size: 120px;
+  }
+
+  .phone {
+    display: none;
+  }
+
+  #why {
+    padding: 100px 0 72px;
   }
 }
