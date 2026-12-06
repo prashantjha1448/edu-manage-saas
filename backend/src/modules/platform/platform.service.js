@@ -101,7 +101,7 @@ const issuePlatformTokens = async (
 };
 
 export const loginPlatformAdminWithPassword = async (
-  { email, password },
+  { email, password, userAgent, ipAddress },
   deps = defaultDeps
 ) => {
   const normalizedEmail = normalizeEmail(email);
@@ -122,6 +122,29 @@ export const loginPlatformAdminWithPassword = async (
   }
 
   await lockout.clearFailures(lockoutKey);
+
+  const allowDevBypass =
+    process.env.NODE_ENV !== 'production' &&
+    process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS === 'true';
+
+  if (allowDevBypass) {
+    await deps.updatePlatformAdminLastLogin(admin.id);
+    const { accessToken, refreshToken } = await issuePlatformTokens(
+      { platformAdminId: admin.id, userAgent, ipAddress },
+      deps
+    );
+    return {
+      requires2fa: false,
+      devBypass: true,
+      platformAdmin: {
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+      },
+      accessToken,
+      refreshToken,
+    };
+  }
 
   let setupRequired = false;
   let totpSecret = admin.totp_secret;

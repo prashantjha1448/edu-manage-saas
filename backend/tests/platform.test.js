@@ -185,6 +185,39 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       headers: { Authorization: `Bearer ${session.accessToken}` },
     });
     assert.equal(validRes.status, 200);
+
+    // 5. Dev-only 2FA bypass works in development/test when flag enabled, and is STRICTLY BLOCKED in production
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevBypass = process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = 'true';
+      const devSession = await loginPlatformAdminWithPassword(
+        { email: 'owner@schoolhub.example', password: 'PlatformPass@123' },
+        deps
+      );
+      assert.equal(devSession.requires2fa, false);
+      assert.equal(devSession.devBypass, true);
+      assert.ok(devSession.accessToken);
+      assert.equal(verifyPlatformAccessToken(devSession.accessToken).mfaVerified, true);
+
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = 'true';
+      const prodChallenge = await loginPlatformAdminWithPassword(
+        { email: 'owner@schoolhub.example', password: 'PlatformPass@123' },
+        deps
+      );
+      assert.equal(prodChallenge.requires2fa, true);
+      assert.equal(prodChallenge.accessToken, undefined);
+      assert.ok(prodChallenge.mfaToken);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevBypass === undefined) {
+        delete process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+      } else {
+        process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = prevBypass;
+      }
+    }
   });
 
   it('blocks expired and locked school licenses, allows grace with header, enforces feature flags, and uses 60s Redis cache TTL', async () => {

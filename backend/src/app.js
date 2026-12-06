@@ -37,7 +37,11 @@ const apiLimiter = createRateLimiter({
 })
 
 export const getAllowedOrigins = (env = process.env) => {
-    const raw = env.CLIENT_URL || (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173,http://127.0.0.1:5173');
+    const raw =
+        env.CLIENT_URL ||
+        (env.NODE_ENV === 'production'
+            ? ''
+            : 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174');
     return new Set(
         raw
             .split(',')

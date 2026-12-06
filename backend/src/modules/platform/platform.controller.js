@@ -48,8 +48,26 @@ const getPlatformCookieOptions = (withMaxAge = false) => ({
 
 export const platformLogin = async (req, res) => {
   const body = platformLoginSchema.parse(req.body);
-  const data = await loginPlatformAdminWithPassword(body);
-  res.status(200).json({ success: true, data });
+  const result = await loginPlatformAdminWithPassword({
+    ...body,
+    userAgent: req.headers['user-agent'],
+    ipAddress: req.ip,
+  });
+
+  if (result.requires2fa === false && result.refreshToken && result.accessToken) {
+    res.cookie(PLATFORM_REFRESH_COOKIE, result.refreshToken, getPlatformCookieOptions(true));
+    return res.status(200).json({
+      success: true,
+      data: {
+        requires2fa: false,
+        devBypass: true,
+        platformAdmin: result.platformAdmin,
+        accessToken: result.accessToken,
+      },
+    });
+  }
+
+  return res.status(200).json({ success: true, data: result });
 };
 
 export const platformVerify2fa = async (req, res) => {
