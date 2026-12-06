@@ -4,3 +4,7 @@ dist/
 build/
 .DS_Store
 docs/NEON.txt
+*.jks
+*.keystore
+mobile/android/key.properties
+mobile/android/keystore/

@@ -5,8 +5,10 @@ import {
   createSectionSchema,
   createSubjectSchema,
   registerSchoolSchema,
+  resolveSchoolQuerySchema,
   schoolParamSchema,
   updateClassSchema,
+  updateSchoolBrandingSchema,
   yearParamSchema,
 } from './schools.schema.js';
 import {
@@ -17,10 +19,13 @@ import {
   editClass,
   listAcademicYears,
   listClasses,
+  listPublicSchools,
   listSections,
   listSubjects,
   registerSchool,
+  resolveSchoolLanding,
   switchCurrentAcademicYear,
+  updateSchoolBranding,
 } from './schools.service.js';
 
 export const register = async (req, res) => {
@@ -95,5 +100,28 @@ export const createSchoolSubject = async (req, res) => {
 export const getSchoolSubjects = async (req, res) => {
   const { schoolId } = schoolParamSchema.parse(req.params);
   const data = await listSubjects(schoolId);
+  res.status(200).json({ success: true, data });
+};
+
+export const getPublicDirectory = async (_req, res) => {
+  const data = await listPublicSchools();
+  res.status(200).json({ success: true, data });
+};
+
+export const resolvePublicSite = async (req, res) => {
+  const query = resolveSchoolQuerySchema.parse(req.query);
+  const data = await resolveSchoolLanding(query);
+  res.status(200).json({ success: true, data });
+};
+
+export const patchSchoolBranding = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = updateSchoolBrandingSchema.parse(req.body);
+  const data = await updateSchoolBranding({
+    schoolId,
+    ...body,
+    actorUserId: req.user.id,
+    ipAddress: req.ip,
+  });
   res.status(200).json({ success: true, data });
 };

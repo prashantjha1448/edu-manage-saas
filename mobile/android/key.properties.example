@@ -1,0 +1,7 @@
+# Copy to android/key.properties (gitignored) and populate real release signing secrets.
+# Alternatively, supply CHH_UPLOAD_STORE_FILE, CHH_UPLOAD_STORE_PASSWORD,
+# CHH_UPLOAD_KEY_ALIAS, and CHH_UPLOAD_KEY_PASSWORD in CI environment variables.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=chh_upload
+storeFile=../keystore/upload-keystore.jks

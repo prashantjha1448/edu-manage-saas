@@ -9,11 +9,14 @@ import {
   createSubject,
   findAcademicYearsBySchool,
   findClassesBySchool,
+  findPublicSchoolsDirectory,
   findSectionsByClass,
   findSubjectsBySchool,
   registerSchoolWithAdminTx,
+  resolvePublicSchoolSite,
   setCurrentAcademicYearTx,
   updateClassById,
+  upsertSchoolBrandingTx,
 } from './schools.repository.js';
 
 const BCRYPT_ROUNDS = 10;
@@ -30,6 +33,9 @@ const defaultDeps = {
   findSectionsByClass,
   createSubject,
   findSubjectsBySchool,
+  findPublicSchoolsDirectory,
+  resolvePublicSchoolSite,
+  upsertSchoolBrandingTx,
   cacheAside,
   invalidateCache,
 };
@@ -169,3 +175,17 @@ export const listSubjects = async (schoolId, deps = defaultDeps) =>
     ttlSeconds: 300,
     fetcher: () => deps.findSubjectsBySchool(schoolId),
   });
+
+export const listPublicSchools = async (deps = defaultDeps) =>
+  deps.findPublicSchoolsDirectory();
+
+export const resolveSchoolLanding = async (query, deps = defaultDeps) => {
+  const site = await deps.resolvePublicSchoolSite(query);
+  if (!site) {
+    throw new ApiError(404, 'School website not found');
+  }
+  return site;
+};
+
+export const updateSchoolBranding = async (params, deps = defaultDeps) =>
+  deps.upsertSchoolBrandingTx(params);

@@ -142,6 +142,9 @@ export const loginWithPassword = async (
       name: user.name,
       email: user.email,
       phone: user.phone,
+      ...(normalizedClientType === 'web' && user.is_platform_admin
+        ? { isPlatformAdmin: true }
+        : {}),
     },
     roles,
     clientType: normalizedClientType,
@@ -215,7 +218,20 @@ export const getCurrentUser = async (
     clientType === 'mobile'
       ? allRoles.filter((r) => r.role !== 'admin')
       : allRoles;
-  return { user, roles, clientType: clientType === 'mobile' ? 'mobile' : 'web' };
+  return {
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      is_active: user.is_active,
+      ...(clientType === 'web' && user.is_platform_admin
+        ? { isPlatformAdmin: true }
+        : {}),
+    },
+    roles,
+    clientType: clientType === 'mobile' ? 'mobile' : 'web',
+  };
 };
 
 /**

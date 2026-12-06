@@ -19,6 +19,7 @@ import notificationsRoutes from './modules/notifications/notifications.routes.js
 import schoolProfilesRoutes, { globalProfilesRouter } from './modules/profiles/profiles.routes.js'
 import transportRoutes from './modules/transport/transport.routes.js'
 import adminRoutes from './modules/admin/admin.routes.js'
+import platformRoutes from './modules/platform/platform.routes.js'
 import { errorHandler, notFound } from './middlewares/errorHandler.js'
 
 
@@ -105,6 +106,7 @@ app.use('/api/v1/schools/:schoolId/profiles', schoolProfilesRoutes);
 app.use('/api/v1/schools/:schoolId/transport', transportRoutes);
 app.use('/api/v1/schools/:schoolId/admin', adminRoutes);
 app.use('/api/v1/schools', schoolsRoutes);
+app.use('/api/v1/platform', platformRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

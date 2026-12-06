@@ -64,3 +64,61 @@ export const createSubjectSchema = z.object({
   name: z.string().trim().min(1).max(100),
   code: z.string().trim().min(1).max(20).optional(),
 });
+
+const optionalHexColor = z
+  .string()
+  .trim()
+  .regex(/^#[0-9a-fA-F]{6}$/, 'Color must be a 6-digit hex code like #1d4ed8')
+  .optional();
+
+const optionalUrlOrEmpty = z
+  .union([z.string().trim().url().max(500), z.literal('')])
+  .optional()
+  .transform((v) => (v === '' ? null : v));
+
+export const resolveSchoolQuerySchema = z.object({
+  domain: z.string().trim().min(1).max(150).optional(),
+  slug: z.string().trim().min(1).max(80).optional(),
+  code: z.string().trim().min(1).max(20).optional(),
+});
+
+export const updateSchoolBrandingSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
+    .min(2)
+    .max(80)
+    .optional(),
+  customDomain: z
+    .union([z.string().trim().toLowerCase().max(150), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  tagline: z.string().trim().max(200).nullable().optional(),
+  board: z.string().trim().max(60).optional(),
+  city: z.string().trim().max(80).optional(),
+  state: z.string().trim().max(80).optional(),
+  address: z.string().trim().max(500).nullable().optional(),
+  logoUrl: optionalUrlOrEmpty,
+  primaryColor: optionalHexColor,
+  accentColor: optionalHexColor,
+  heroHeading: z.string().trim().max(200).nullable().optional(),
+  heroSubheading: z.string().trim().max(600).nullable().optional(),
+  heroImageUrl: optionalUrlOrEmpty,
+  promoVideoUrl: optionalUrlOrEmpty,
+  aboutHeading: z.string().trim().max(160).nullable().optional(),
+  aboutText: z.string().trim().max(2000).nullable().optional(),
+  principalMessage: z.string().trim().max(1000).nullable().optional(),
+  highlights: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(80),
+        value: z.string().trim().min(1).max(60),
+        caption: z.string().trim().max(160).optional(),
+      })
+    )
+    .max(6)
+    .optional(),
+  galleryUrls: z.array(z.string().trim().url().max(500)).max(8).optional(),
+});

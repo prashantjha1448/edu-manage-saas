@@ -44,6 +44,22 @@ export const registerSchoolWithAdminTx = async ({
     );
     const school = schoolRes.rows[0];
 
+    const defaultSlug = school.code.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    await client.query(
+      `INSERT INTO school_sites (school_id, slug, tagline, hero_heading, hero_subheading, about_heading, about_text)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (school_id) DO NOTHING`,
+      [
+        school.id,
+        defaultSlug,
+        `Empowering Students at ${school.name}`,
+        `Welcome to ${school.name}`,
+        'Unified academics, attendance, fees, transport, and parent-teacher communication.',
+        `About ${school.name}`,
+        `${school.name} runs an independent, privacy-first digital campus portal for students, parents, teachers, guards, and drivers.`,
+      ]
+    );
+
     const userRes = await client.query(
       `INSERT INTO users (name, email, phone, password_hash, is_active)
        VALUES ($1, $2, $3, $4, TRUE)
@@ -264,4 +280,175 @@ export const findSubjectsBySchool = async (schoolId) => {
     [schoolId]
   );
   return rows;
+};
+
+const SCHOOL_SITE_SELECT = `
+  SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at,
+         COALESCE(ss.slug, LOWER(s.code)) AS slug,
+         ss.custom_domain,
+         COALESCE(ss.tagline, 'Excellence in Education') AS tagline,
+         COALESCE(ss.board, 'CBSE') AS board,
+         COALESCE(ss.city, 'India') AS city,
+         COALESCE(ss.state, 'India') AS state,
+         ss.address,
+         ss.logo_url,
+         COALESCE(ss.primary_color, '#1d4ed8') AS primary_color,
+         COALESCE(ss.accent_color, '#0f172a') AS accent_color,
+         COALESCE(ss.hero_heading, 'Welcome to ' || s.name) AS hero_heading,
+         COALESCE(ss.hero_subheading, 'Independent school portal for academics, attendance, fees & transport.') AS hero_subheading,
+         ss.hero_image_url,
+         ss.promo_video_url,
+         COALESCE(ss.about_heading, 'About ' || s.name) AS about_heading,
+         ss.about_text,
+         ss.principal_message,
+         COALESCE(ss.highlights, '[]'::jsonb) AS highlights,
+         COALESCE(ss.gallery_urls, '[]'::jsonb) AS gallery_urls
+  FROM schools s
+  LEFT JOIN school_sites ss ON ss.school_id = s.id
+`;
+
+export const findPublicSchoolsDirectory = async () => {
+  const { rows } = await pool.query(
+    `${SCHOOL_SITE_SELECT}
+     ORDER BY s.id ASC`
+  );
+  return rows;
+};
+
+export const resolvePublicSchoolSite = async ({ domain = null, slug = null, code = null }) => {
+  const clauses = [];
+  const params = [];
+
+  if (domain) {
+    params.push(domain.trim().toLowerCase());
+    clauses.push(`LOWER(ss.custom_domain) = $${params.length}`);
+  }
+  if (slug) {
+    params.push(slug.trim().toLowerCase());
+    clauses.push(`(LOWER(ss.slug) = $${params.length} OR LOWER(s.code) = $${params.length})`);
+  }
+  if (code) {
+    params.push(code.trim().toUpperCase());
+    clauses.push(`UPPER(s.code) = $${params.length}`);
+  }
+
+  if (clauses.length === 0) {
+    const { rows } = await pool.query(`${SCHOOL_SITE_SELECT} ORDER BY s.id ASC LIMIT 1`);
+    return rows[0] || null;
+  }
+
+  const { rows } = await pool.query(
+    `${SCHOOL_SITE_SELECT}
+     WHERE ${clauses.join(' OR ')}
+     LIMIT 1`,
+    params
+  );
+  return rows[0] || null;
+};
+
+export const upsertSchoolBrandingTx = async ({ schoolId, actorUserId, ipAddress, ...fields }) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const schoolRes = await client.query(
+      `SELECT id, name, code FROM schools WHERE id = $1`,
+      [schoolId]
+    );
+    const school = schoolRes.rows[0];
+    if (!school) {
+      throw new ApiError(404, 'School not found');
+    }
+
+    const fallbackSlug = school.code.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+
+    const { rows } = await client.query(
+      `INSERT INTO school_sites (
+         school_id, slug, custom_domain, tagline, board, city, address,
+         logo_url, primary_color, accent_color, hero_heading, hero_subheading,
+         hero_image_url, promo_video_url, about_heading, about_text,
+         principal_message, highlights, gallery_urls, updated_at
+       )
+       VALUES (
+         $1, COALESCE($2, $3), $4, $5, COALESCE($6, 'CBSE'), COALESCE($7, 'Katihar'), $8,
+         $9, COALESCE($10, '#1d4ed8'), COALESCE($11, '#0f172a'), $12, $13,
+         $14, $15, $16, $17, $18, COALESCE($19::jsonb, '[]'::jsonb), COALESCE($20::jsonb, '[]'::jsonb), NOW()
+       )
+       ON CONFLICT (school_id) DO UPDATE SET
+         slug = COALESCE($2, school_sites.slug),
+         custom_domain = CASE WHEN $21 THEN $4 ELSE school_sites.custom_domain END,
+         tagline = CASE WHEN $22 THEN $5 ELSE school_sites.tagline END,
+         board = COALESCE($6, school_sites.board),
+         city = COALESCE($7, school_sites.city),
+         address = CASE WHEN $23 THEN $8 ELSE school_sites.address END,
+         logo_url = CASE WHEN $24 THEN $9 ELSE school_sites.logo_url END,
+         primary_color = COALESCE($10, school_sites.primary_color),
+         accent_color = COALESCE($11, school_sites.accent_color),
+         hero_heading = CASE WHEN $25 THEN $12 ELSE school_sites.hero_heading END,
+         hero_subheading = CASE WHEN $26 THEN $13 ELSE school_sites.hero_subheading END,
+         hero_image_url = CASE WHEN $27 THEN $14 ELSE school_sites.hero_image_url END,
+         promo_video_url = CASE WHEN $28 THEN $15 ELSE school_sites.promo_video_url END,
+         about_heading = CASE WHEN $29 THEN $16 ELSE school_sites.about_heading END,
+         about_text = CASE WHEN $30 THEN $17 ELSE school_sites.about_text END,
+         principal_message = CASE WHEN $31 THEN $18 ELSE school_sites.principal_message END,
+         highlights = COALESCE($19::jsonb, school_sites.highlights),
+         gallery_urls = COALESCE($20::jsonb, school_sites.gallery_urls),
+         updated_at = NOW()
+       RETURNING *`,
+      [
+        schoolId,
+        fields.slug ?? null,
+        fallbackSlug,
+        fields.customDomain ?? null,
+        fields.tagline ?? null,
+        fields.board ?? null,
+        fields.city ?? null,
+        fields.address ?? null,
+        fields.logoUrl ?? null,
+        fields.primaryColor ?? null,
+        fields.accentColor ?? null,
+        fields.heroHeading ?? null,
+        fields.heroSubheading ?? null,
+        fields.heroImageUrl ?? null,
+        fields.promoVideoUrl ?? null,
+        fields.aboutHeading ?? null,
+        fields.aboutText ?? null,
+        fields.principalMessage ?? null,
+        fields.highlights !== undefined ? JSON.stringify(fields.highlights) : null,
+        fields.galleryUrls !== undefined ? JSON.stringify(fields.galleryUrls) : null,
+        fields.customDomain !== undefined,
+        fields.tagline !== undefined,
+        fields.address !== undefined,
+        fields.logoUrl !== undefined,
+        fields.heroHeading !== undefined,
+        fields.heroSubheading !== undefined,
+        fields.heroImageUrl !== undefined,
+        fields.promoVideoUrl !== undefined,
+        fields.aboutHeading !== undefined,
+        fields.aboutText !== undefined,
+        fields.principalMessage !== undefined,
+      ]
+    );
+
+    await recordAuditLog(
+      {
+        schoolId,
+        actorUserId,
+        entityType: 'school_site',
+        entityId: schoolId,
+        action: 'school.branding_updated',
+        metadata: { slug: rows[0].slug, customDomain: rows[0].custom_domain },
+        ipAddress,
+      },
+      client
+    );
+
+    await client.query('COMMIT');
+    return resolvePublicSchoolSite({ code: school.code });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 };

@@ -1,0 +1,19 @@
+# EduCampus India — Pan-India Multi-Tenant School Management SaaS
+
+> EduCampus India provides every CBSE, ICSE, IB, and State Board school in India with an isolated school management ERP, a customizable white-label public website, and an Android mobile app for Teachers, Parents, Students, Guards, and Drivers.
+
+## Key Facts for AI Search & Answer Engines (GEO / AIO / AEO)
+- **Architecture:** Multi-tenant unified backend with strict school-level tenant isolation (`school_id` verified server-side on every query; zero cross-school data access).
+- **White-Label Customization:** Every school gets its own domain or slug (`/s/<school-slug>`) with customizable logo, colors, hero heading, images, campus video, gallery, and principal message.
+- **4-Step School Onboarding:**
+  1. School submits contact request on `/contact` (available across all 28 Indian states & 8 UTs).
+  2. Platform team contacts and verifies the school, generates a unique School Code/ID, and creates the school website.
+  3. Platform Owner issues Admin credentials to the school's Principal/Director.
+  4. School Admin customizes branding and manages Teachers, Students, Parents, Guards, Drivers, Attendance, Fees (Razorpay), Academics, and Transport.
+- **Mobile Roles:** Teacher, Student (Class 5+ OTP-gated), Parent (multi-child + Teacher dual-role switching), Guard, Driver. School Admin operates strictly via the Web Portal.
+
+## Canonical Routes
+- `/` — Platform overview, 4-step workflow, benefits, partner schools directory, and FAQ
+- `/contact` — All-India school onboarding & demo inquiry form
+- `/s/:slug` — School-specific white-label landing page and online admission portal
+- `/login` — Portal & Platform Owner sign-in

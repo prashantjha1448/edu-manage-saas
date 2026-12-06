@@ -7,11 +7,14 @@ import {
   createSchoolSubject,
   createYear,
   getClassSections,
+  getPublicDirectory,
   getSchoolClasses,
   getSchoolSubjects,
   getYears,
+  patchSchoolBranding,
   patchSchoolClass,
   register,
+  resolvePublicSite,
   setCurrentYear,
 } from './schools.controller.js';
 
@@ -24,8 +27,15 @@ const registerLimiter = createRateLimiter({
   message: 'Too many school registration attempts. Please try again later.',
 });
 
+// Public SaaS directory & white-label domain/slug resolution
+router.get('/public', getPublicDirectory);
+router.get('/resolve', resolvePublicSite);
+
 // Public SaaS onboarding for a new school + initial admin
 router.post('/register', registerLimiter, register);
+
+// White-label school website & branding customization (isolated per school admin)
+router.patch('/:schoolId/branding', authenticate, requireSchoolRole('admin'), patchSchoolBranding);
 
 // Academic Years
 router.post('/:schoolId/academic-years', authenticate, requireSchoolRole('admin'), createYear);

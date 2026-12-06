@@ -80,6 +80,16 @@ export const createRequireSchoolRole = (deps = { findUserRolesInSchool }) => {
 
 export const requireSchoolRole = createRequireSchoolRole();
 
+export const requirePlatformAdmin = (req, _res, next) => {
+  if (!req.user) {
+    throw new ApiError(401, 'Authentication required');
+  }
+  if (req.clientType !== 'web' || !req.user.is_platform_admin) {
+    throw new ApiError(403, 'Platform owner access required');
+  }
+  next();
+};
+
 /**
  * Factory for active-context verification middleware. Verifies (X-Context-Type, X-Context-Id)
  * ownership in DB and sets req.context + req.schoolId without trusting client schoolId headers.
