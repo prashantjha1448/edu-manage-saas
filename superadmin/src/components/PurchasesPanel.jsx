@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { CreditCard, Plus, RefreshCw } from 'lucide-react';
+import { selectPlatformAuth } from '../store/authSlice.js';
 import PaginationControls from './PaginationControls.jsx';
 import {
   formatApiError,
@@ -16,9 +18,15 @@ import {
 } from '../utils/formatters.js';
 
 export default function PurchasesPanel({ schools, plans }) {
-  const [schoolFilter, setSchoolFilter] = useState('');
+  const { selectedSchoolId } = useSelector(selectPlatformAuth);
+  const [schoolFilter, setSchoolFilter] = useState(selectedSchoolId || '');
   const [modeFilter, setModeFilter] = useState('');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setSchoolFilter(selectedSchoolId || '');
+    setPage(1);
+  }, [selectedSchoolId]);
   const [showForm, setShowForm] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -81,12 +89,14 @@ export default function PurchasesPanel({ schools, plans }) {
   }
 
   const PAGE_SIZE = 15;
-  const pagedPurchases = purchases.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(purchases.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedPurchases = purchases.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
     <section aria-label="Billing, Purchases and Next Due">
-      {banner && <div className={`sa-banner ${banner.type}`}>{banner.text}</div>}
-      {error && <div className="sa-banner error">{formatApiError(error)}</div>}
+      {banner && <div className={`sa-banner ${banner.type}`} role="status">{banner.text}</div>}
+      {error && <div className="sa-banner error" role="alert">{formatApiError(error)}</div>}
 
       <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
@@ -103,7 +113,10 @@ export default function PurchasesPanel({ schools, plans }) {
             <select
               aria-label="Filter purchases by school"
               value={schoolFilter}
-              onChange={(e) => setSchoolFilter(e.target.value)}
+              onChange={(e) => {
+                setSchoolFilter(e.target.value);
+                setPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               <option value="">All Schools</option>
@@ -114,7 +127,10 @@ export default function PurchasesPanel({ schools, plans }) {
             <select
               aria-label="Filter purchases by payment mode"
               value={modeFilter}
-              onChange={(e) => setModeFilter(e.target.value)}
+              onChange={(e) => {
+                setModeFilter(e.target.value);
+                setPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               <option value="">All Payment Modes</option>
@@ -249,7 +265,7 @@ export default function PurchasesPanel({ schools, plans }) {
         </div>
         <PaginationControls
           totalItems={purchases.length}
-          page={page}
+          page={safePage}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
         />

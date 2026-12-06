@@ -1190,6 +1190,118 @@ export const findSchoolFullDetails = async (schoolId) => {
   };
 };
 
+export const escapeLikePattern = (input) =>
+  String(input || '').replace(/[\\%_]/g, '\\$&');
+
+export const computeNormalizedMrrPaise = (subscriptionRows = []) => {
+  let totalMrr = 0;
+  for (const row of subscriptionRows) {
+    const amount = Number(row?.amount_paise ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const rawStart = row.billing_period_start || row.license_starts_at;
+    const rawEnd = row.billing_period_end || row.license_ends_at;
+    if (!rawStart || !rawEnd) {
+      totalMrr += amount;
+      continue;
+    }
+    const startMs = new Date(rawStart).getTime();
+    const endMs = new Date(rawEnd).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+      totalMrr += amount;
+      continue;
+    }
+    const days = Math.max(1, Math.round((endMs - startMs) / 86400000));
+    if (days >= 355 && days <= 375) {
+      totalMrr += Math.round(amount / 12);
+    } else if (days >= 175 && days <= 190) {
+      totalMrr += Math.round(amount / 6);
+    } else if (days >= 85 && days <= 95) {
+      totalMrr += Math.round(amount / 3);
+    } else if (days > 35) {
+      totalMrr += Math.round(amount / (days / 30));
+    } else {
+      totalMrr += amount;
+    }
+  }
+  return totalMrr;
+};
+
+export const buildPlatformNotificationItems = ({
+  tickets = [],
+  crashes = [],
+  overdue = [],
+  expiring = [],
+  inquiries = [],
+} = {}) => {
+  const items = [];
+  for (const row of tickets) {
+    items.push({
+      id: `ticket-${row.id}`,
+      severity: row.priority === 'critical' || row.priority === 'high' ? 'danger' : 'warn',
+      category: 'ticket',
+      targetTab: 'tickets',
+      schoolId: row.school_id,
+      title: `[${row.ticket_code}] ${row.school_code}: ${row.subject}`,
+      detail: `Priority: ${row.priority}`,
+      createdAt: row.created_at,
+    });
+  }
+  const seenCrashKeys = new Set();
+  for (const row of crashes) {
+    const dedupeKey = `${row.school_id ?? 'core'}:${row.status_code}:${row.method}:${row.route}`;
+    if (seenCrashKeys.has(dedupeKey)) continue;
+    seenCrashKeys.add(dedupeKey);
+    const occ = Number(row.occurrences || 1);
+    items.push({
+      id: `crash-${dedupeKey}`,
+      severity: 'danger',
+      category: 'crash',
+      targetTab: 'tickets',
+      schoolId: row.school_id,
+      title: `HTTP ${row.status_code} on ${row.school_code || 'Platform'}`,
+      detail: `${row.method} ${row.route}${occ > 1 ? ` (${occ}x in 24h)` : ''} — ${row.message}`,
+      createdAt: row.created_at,
+    });
+  }
+  for (const row of overdue) {
+    items.push({
+      id: `overdue-${row.school_id}`,
+      severity: 'danger',
+      category: 'billing',
+      targetTab: 'billing',
+      schoolId: row.school_id,
+      title: `Overdue Payment: ${row.name} (${row.code})`,
+      detail: `Due since ${new Date(row.next_due_at).toLocaleDateString('en-IN')}`,
+      createdAt: row.next_due_at,
+    });
+  }
+  for (const row of expiring) {
+    items.push({
+      id: `expiring-${row.school_id}`,
+      severity: 'warn',
+      category: 'license',
+      targetTab: 'schools',
+      schoolId: row.school_id,
+      title: `License Expiring Soon: ${row.name} (${row.code})`,
+      detail: `Expires ${new Date(row.ends_at).toLocaleDateString('en-IN')}`,
+      createdAt: row.ends_at,
+    });
+  }
+  for (const row of inquiries) {
+    items.push({
+      id: `inquiry-${row.id}`,
+      severity: 'info',
+      category: 'lead',
+      targetTab: 'leads',
+      schoolId: null,
+      title: `New Application: ${row.school_name} (${row.reference_code})`,
+      detail: row.city || 'Pending review',
+      createdAt: row.created_at,
+    });
+  }
+  return items;
+};
+
 export const findPlatformAnalyticsOverview = async () => {
   const [
     schoolsRes,
@@ -1200,6 +1312,7 @@ export const findPlatformAnalyticsOverview = async () => {
     ticketsRes,
     crashesRes,
     billingRes,
+    mrrSubscriptionsRes,
     modeRes,
     monthlyRevRes,
     activitiesRes,
@@ -1222,7 +1335,8 @@ export const findPlatformAnalyticsOverview = async () => {
        FROM school_inquiries`
     ),
     pool.query(
-      `SELECT s.id, s.name, s.code, sl.ends_at, sl.status, p.name AS plan_name
+      `SELECT s.id, s.name, s.code, sl.ends_at, sl.status, p.name AS plan_name,
+              COUNT(*) OVER()::int AS total_expiring
        FROM school_licenses sl
        JOIN schools s ON s.id = sl.school_id
        LEFT JOIN plans p ON p.id = sl.plan_id
@@ -1272,9 +1386,24 @@ export const findPlatformAnalyticsOverview = async () => {
       `SELECT
          COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS total_revenue_paise,
          COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid' AND paid_at >= DATE_TRUNC('month', NOW())), 0)::bigint AS month_revenue_paise,
-         (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at < NOW() AND status <> 'locked') AS overdue_due_count,
-         (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at BETWEEN NOW() AND NOW() + INTERVAL '14 days') AS due_soon_count
+         (SELECT COUNT(*)::int FROM school_licenses WHERE status IN ('active', 'grace', 'limited') AND next_due_at IS NOT NULL AND next_due_at < NOW()) AS overdue_due_count,
+         (SELECT COUNT(*)::int FROM school_licenses WHERE status IN ('active', 'grace', 'limited') AND next_due_at IS NOT NULL AND next_due_at BETWEEN NOW() AND NOW() + INTERVAL '14 days') AS due_soon_count
        FROM school_billing_history`
+    ),
+    pool.query(
+      `SELECT sl.school_id, lb.amount_paise, lb.billing_period_start, lb.billing_period_end,
+              sl.starts_at AS license_starts_at, sl.ends_at AS license_ends_at
+       FROM school_licenses sl
+       JOIN LATERAL (
+         SELECT amount_paise, billing_period_start, billing_period_end
+         FROM school_billing_history sbh
+         WHERE sbh.school_id = sl.school_id AND sbh.payment_status = 'paid'
+         ORDER BY sbh.paid_at DESC, sbh.id DESC
+         LIMIT 1
+       ) lb ON TRUE
+       WHERE sl.status IN ('active', 'grace', 'limited')
+         AND sl.starts_at <= NOW()
+         AND sl.ends_at >= NOW()`
     ),
     pool.query(
       `SELECT payment_mode, COUNT(*)::int AS count, COALESCE(SUM(amount_paise), 0)::bigint AS total_paise
@@ -1321,6 +1450,7 @@ export const findPlatformAnalyticsOverview = async () => {
   const sch = schoolsRes.rows[0];
   const inactiveSchools = Math.max(0, (sch?.total_schools || 0) - (sch?.active_schools || 0));
   const suspendedSchools = (sch?.locked_schools || 0) + (sch?.expired_schools || 0);
+  const mrrPaise = computeNormalizedMrrPaise(mrrSubscriptionsRes.rows);
 
   return {
     schoolsSummary: {
@@ -1329,8 +1459,8 @@ export const findPlatformAnalyticsOverview = async () => {
       inactiveSchools,
       suspendedSchools,
       pendingApplications: inquiriesRes.rows[0]?.pending_applications || 0,
-      expiringLicensesCount: expiringRes.rows.length,
-      expiringLicenses: expiringRes.rows,
+      expiringLicensesCount: expiringRes.rows[0]?.total_expiring ?? 0,
+      expiringLicenses: expiringRes.rows.map(({ total_expiring: _total, ...rest }) => rest),
       byStatus: {
         active: sch.active_schools,
         grace: sch.grace_schools,
@@ -1363,6 +1493,7 @@ export const findPlatformAnalyticsOverview = async () => {
       crashes7d: crashesRes.rows[0].crashes_7d,
     },
     billingSummary: {
+      mrrPaise,
       totalRevenuePaise: Number(billingRes.rows[0].total_revenue_paise || 0),
       monthRevenuePaise: Number(billingRes.rows[0].month_revenue_paise || 0),
       overdueDueCount: billingRes.rows[0].overdue_due_count,
@@ -1382,54 +1513,132 @@ export const findPlatformAnalyticsOverview = async () => {
   };
 };
 
-export const searchPlatformEntities = async ({ q, limit = 8 }) => {
-  const pattern = `%${q}%`;
-  const [schoolsRes, inquiriesRes, purchasesRes, ticketsRes] = await Promise.all([
+export const searchPlatformEntities = async ({ q, page = 1, limit = 8 }) => {
+  const safeLimit = Math.min(20, Math.max(1, Number(limit) || 8));
+  const safePage = Math.max(1, Number(page) || 1);
+  const offset = (safePage - 1) * safeLimit;
+  const pattern = `%${escapeLikePattern(q)}%`;
+
+  const [
+    schoolsRes,
+    schoolsCountRes,
+    inquiriesRes,
+    inquiriesCountRes,
+    purchasesRes,
+    purchasesCountRes,
+    ticketsRes,
+    ticketsCountRes,
+  ] = await Promise.all([
     pool.query(
       `SELECT s.id, s.name, s.code, ss.slug, ss.city, sl.status AS license_status
        FROM schools s
        LEFT JOIN school_sites ss ON ss.school_id = s.id
        LEFT JOIN school_licenses sl ON sl.school_id = s.id
-       WHERE s.name ILIKE $1 OR s.code ILIKE $1 OR COALESCE(ss.city, '') ILIKE $1 OR COALESCE(ss.slug, '') ILIKE $1
+       WHERE s.name ILIKE $1 ESCAPE '\\'
+          OR s.code ILIKE $1 ESCAPE '\\'
+          OR COALESCE(ss.city, '') ILIKE $1 ESCAPE '\\'
+          OR COALESCE(ss.slug, '') ILIKE $1 ESCAPE '\\'
        ORDER BY s.name ASC
-       LIMIT $2`,
-      [pattern, limit]
+       LIMIT $2 OFFSET $3`,
+      [pattern, safeLimit, offset]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS total
+       FROM schools s
+       LEFT JOIN school_sites ss ON ss.school_id = s.id
+       WHERE s.name ILIKE $1 ESCAPE '\\'
+          OR s.code ILIKE $1 ESCAPE '\\'
+          OR COALESCE(ss.city, '') ILIKE $1 ESCAPE '\\'
+          OR COALESCE(ss.slug, '') ILIKE $1 ESCAPE '\\'`,
+      [pattern]
     ),
     pool.query(
       `SELECT id, reference_code, school_name, city, status
        FROM school_inquiries
-       WHERE school_name ILIKE $1 OR reference_code ILIKE $1 OR contact_email ILIKE $1
+       WHERE school_name ILIKE $1 ESCAPE '\\'
+          OR reference_code ILIKE $1 ESCAPE '\\'
+          OR contact_email ILIKE $1 ESCAPE '\\'
        ORDER BY created_at DESC
-       LIMIT $2`,
-      [pattern, limit]
+       LIMIT $2 OFFSET $3`,
+      [pattern, safeLimit, offset]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS total
+       FROM school_inquiries
+       WHERE school_name ILIKE $1 ESCAPE '\\'
+          OR reference_code ILIKE $1 ESCAPE '\\'
+          OR contact_email ILIKE $1 ESCAPE '\\'`,
+      [pattern]
     ),
     pool.query(
       `SELECT sbh.id, sbh.school_id, sbh.invoice_number, sbh.amount_paise, sbh.payment_mode,
               s.name AS school_name, s.code AS school_code
        FROM school_billing_history sbh
        JOIN schools s ON s.id = sbh.school_id
-       WHERE sbh.invoice_number ILIKE $1 OR COALESCE(sbh.payment_reference, '') ILIKE $1 OR s.name ILIKE $1
+       WHERE sbh.invoice_number ILIKE $1 ESCAPE '\\'
+          OR COALESCE(sbh.payment_reference, '') ILIKE $1 ESCAPE '\\'
+          OR s.name ILIKE $1 ESCAPE '\\'
        ORDER BY sbh.paid_at DESC
-       LIMIT $2`,
-      [pattern, limit]
+       LIMIT $2 OFFSET $3`,
+      [pattern, safeLimit, offset]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS total
+       FROM school_billing_history sbh
+       JOIN schools s ON s.id = sbh.school_id
+       WHERE sbh.invoice_number ILIKE $1 ESCAPE '\\'
+          OR COALESCE(sbh.payment_reference, '') ILIKE $1 ESCAPE '\\'
+          OR s.name ILIKE $1 ESCAPE '\\'`,
+      [pattern]
     ),
     pool.query(
       `SELECT st.id, st.school_id, st.ticket_code, st.subject, st.priority, st.status,
               s.code AS school_code
        FROM support_tickets st
        JOIN schools s ON s.id = st.school_id
-       WHERE st.ticket_code ILIKE $1 OR st.subject ILIKE $1 OR s.name ILIKE $1
+       WHERE st.ticket_code ILIKE $1 ESCAPE '\\'
+          OR st.subject ILIKE $1 ESCAPE '\\'
+          OR s.name ILIKE $1 ESCAPE '\\'
        ORDER BY st.created_at DESC
-       LIMIT $2`,
-      [pattern, limit]
+       LIMIT $2 OFFSET $3`,
+      [pattern, safeLimit, offset]
+    ),
+    pool.query(
+      `SELECT COUNT(*)::int AS total
+       FROM support_tickets st
+       JOIN schools s ON s.id = st.school_id
+       WHERE st.ticket_code ILIKE $1 ESCAPE '\\'
+          OR st.subject ILIKE $1 ESCAPE '\\'
+          OR s.name ILIKE $1 ESCAPE '\\'`,
+      [pattern]
     ),
   ]);
+
+  const totals = {
+    schools: schoolsCountRes.rows[0]?.total || 0,
+    inquiries: inquiriesCountRes.rows[0]?.total || 0,
+    purchases: purchasesCountRes.rows[0]?.total || 0,
+    tickets: ticketsCountRes.rows[0]?.total || 0,
+  };
+  const maxCategoryTotal = Math.max(
+    totals.schools,
+    totals.inquiries,
+    totals.purchases,
+    totals.tickets
+  );
 
   return {
     schools: schoolsRes.rows,
     inquiries: inquiriesRes.rows,
     purchases: purchasesRes.rows,
     tickets: ticketsRes.rows,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total: totals.schools + totals.inquiries + totals.purchases + totals.tickets,
+      totalPages: Math.max(1, Math.ceil(maxCategoryTotal / safeLimit)),
+      totals,
+    },
   };
 };
 
@@ -1448,7 +1657,9 @@ export const findPlatformNotifications = async () => {
       `SELECT s.id AS school_id, s.name, s.code, sl.next_due_at, sl.next_due_amount_paise
        FROM school_licenses sl
        JOIN schools s ON s.id = sl.school_id
-       WHERE sl.next_due_at IS NOT NULL AND sl.next_due_at < NOW() AND sl.status <> 'locked'
+       WHERE sl.status IN ('active', 'grace', 'limited')
+         AND sl.next_due_at IS NOT NULL
+         AND sl.next_due_at < NOW()
        ORDER BY sl.next_due_at ASC
        LIMIT 10`
     ),
@@ -1462,12 +1673,20 @@ export const findPlatformNotifications = async () => {
        LIMIT 10`
     ),
     pool.query(
-      `SELECT ee.id, ee.school_id, ee.route, ee.method, ee.status_code, ee.message, ee.created_at,
-              s.code AS school_code
+      `SELECT MIN(ee.id) AS id,
+              ee.school_id,
+              ee.route,
+              ee.method,
+              ee.status_code,
+              COUNT(*)::int AS occurrences,
+              MAX(ee.message) AS message,
+              MAX(ee.created_at) AS created_at,
+              MAX(s.code) AS school_code
        FROM error_events ee
        LEFT JOIN schools s ON s.id = ee.school_id
        WHERE ee.status_code >= 500 AND ee.created_at >= NOW() - INTERVAL '24 hours'
-       ORDER BY ee.created_at DESC
+       GROUP BY ee.school_id, ee.route, ee.method, ee.status_code
+       ORDER BY MAX(ee.created_at) DESC
        LIMIT 10`
     ),
     pool.query(
@@ -1479,67 +1698,11 @@ export const findPlatformNotifications = async () => {
     ),
   ]);
 
-  const items = [];
-  for (const row of ticketsRes.rows) {
-    items.push({
-      id: `ticket-${row.id}`,
-      severity: row.priority === 'critical' || row.priority === 'high' ? 'danger' : 'warn',
-      category: 'ticket',
-      targetTab: 'tickets',
-      schoolId: row.school_id,
-      title: `[${row.ticket_code}] ${row.school_code}: ${row.subject}`,
-      detail: `Priority: ${row.priority}`,
-      createdAt: row.created_at,
-    });
-  }
-  for (const row of crashesRes.rows) {
-    items.push({
-      id: `crash-${row.id}`,
-      severity: 'danger',
-      category: 'crash',
-      targetTab: 'tickets',
-      schoolId: row.school_id,
-      title: `HTTP ${row.status_code} on ${row.school_code || 'Platform'}`,
-      detail: `${row.method} ${row.route} — ${row.message}`,
-      createdAt: row.created_at,
-    });
-  }
-  for (const row of overdueRes.rows) {
-    items.push({
-      id: `overdue-${row.school_id}`,
-      severity: 'danger',
-      category: 'billing',
-      targetTab: 'billing',
-      schoolId: row.school_id,
-      title: `Overdue Payment: ${row.name} (${row.code})`,
-      detail: `Due since ${new Date(row.next_due_at).toLocaleDateString('en-IN')}`,
-      createdAt: row.next_due_at,
-    });
-  }
-  for (const row of expiringRes.rows) {
-    items.push({
-      id: `expiring-${row.school_id}`,
-      severity: 'warn',
-      category: 'license',
-      targetTab: 'schools',
-      schoolId: row.school_id,
-      title: `License Expiring Soon: ${row.name} (${row.code})`,
-      detail: `Expires ${new Date(row.ends_at).toLocaleDateString('en-IN')}`,
-      createdAt: row.ends_at,
-    });
-  }
-  for (const row of inquiriesRes.rows) {
-    items.push({
-      id: `inquiry-${row.id}`,
-      severity: 'info',
-      category: 'lead',
-      targetTab: 'leads',
-      schoolId: null,
-      title: `New Application: ${row.school_name} (${row.reference_code})`,
-      detail: row.city || 'Pending review',
-      createdAt: row.created_at,
-    });
-  }
-
-  return items;
+  return buildPlatformNotificationItems({
+    tickets: ticketsRes.rows,
+    crashes: crashesRes.rows,
+    overdue: overdueRes.rows,
+    expiring: expiringRes.rows,
+    inquiries: inquiriesRes.rows,
+  });
 };

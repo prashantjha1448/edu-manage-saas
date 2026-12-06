@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
-import { selectPlatformAuth, setSelectedSchoolId } from '../store/authSlice.js';
+import { selectPlatformAuth, setDetailSchoolId, setSelectedSchoolId } from '../store/authSlice.js';
 import {
   formatApiError,
   useCreateSchoolAdminMutation,
@@ -54,7 +54,7 @@ function buildInitialFeatureFlags(planFeatures, existingFlags) {
 
 export default function SchoolsLicensesPanel({ schools, plans, loading, onReload }) {
   const dispatch = useDispatch();
-  const { selectedSchoolId } = useSelector(selectPlatformAuth);
+  const { detailSchoolId } = useSelector(selectPlatformAuth);
 
   const [createSchool, { isLoading: creatingSchool }] = useCreateSchoolMutation();
   const [updateLicense, { isLoading: savingLicense }] = useUpdateLicenseMutation();
@@ -64,7 +64,6 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const busy = creatingSchool || savingLicense || patchingStatus || addingAdmin;
 
   const [banner, setBanner] = useState(null);
-  const [detailSchoolId, setDetailSchoolId] = useState(selectedSchoolId || '');
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
   const [statusConfirm, setStatusConfirm] = useState(null);
@@ -252,7 +251,9 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
 
   const PAGE_SIZE = 10;
   const totalFiltered = filteredSchools.length;
-  const pagedSchools = filteredSchools.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedSchools = filteredSchools.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   if (detailSchoolId) {
     return (
@@ -260,9 +261,9 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         <SchoolDetailPanel
           schoolId={detailSchoolId}
           plans={plans}
-          onClose={() => setDetailSchoolId('')}
+          onClose={() => dispatch(setDetailSchoolId(''))}
           onEditLicense={(sch) => {
-            setDetailSchoolId('');
+            dispatch(setDetailSchoolId(''));
             openLicenseEditor(sch);
           }}
           onQuickStatus={handleQuickStatus}
@@ -292,7 +293,10 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               aria-label="Search schools, codes, handlers"
               placeholder="Search school / handler…"
               value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             />
             <button type="button" className="sa-btn" onClick={onReload} disabled={loading || busy}>
@@ -484,7 +488,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                             className="sa-btn primary"
                             onClick={() => {
                               dispatch(setSelectedSchoolId(school.id));
-                              setDetailSchoolId(String(school.id));
+                              dispatch(setDetailSchoolId(school.id));
                             }}
                           >
                             <Eye size={14} aria-hidden="true" />
@@ -531,7 +535,7 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         </div>
         <PaginationControls
           totalItems={totalFiltered}
-          page={page}
+          page={safePage}
           pageSize={PAGE_SIZE}
           onPageChange={setPage}
         />

@@ -14,19 +14,27 @@ export default function ConfirmDialog({
   onCancel,
 }) {
   const dialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
   const [reason, setReason] = useState(defaultReason);
+  const [validationError, setValidationError] = useState('');
 
   useEffect(() => {
     setReason(defaultReason);
+    setValidationError('');
   }, [defaultReason, open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (open && !dialog.open) {
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
+    if (open) {
+      previousFocusRef.current = document.activeElement;
+      if (!dialog.open) dialog.showModal();
+    } else {
+      if (dialog.open) dialog.close();
+      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
     }
   }, [open]);
 
@@ -34,7 +42,12 @@ export default function ConfirmDialog({
 
   function handleSubmit(event) {
     event.preventDefault();
-    onConfirm(withReason ? reason.trim() : true);
+    const trimmed = reason.trim();
+    if (withReason && minReasonLength > 0 && trimmed.length < minReasonLength) {
+      setValidationError(`Please enter at least ${minReasonLength} non-space characters.`);
+      return;
+    }
+    onConfirm(withReason ? trimmed : true);
   }
 
   return (
@@ -50,15 +63,25 @@ export default function ConfirmDialog({
         <h3 style={{ margin: 0, fontSize: 18 }}>{title}</h3>
         {description && <p className="sa-muted" style={{ margin: 0 }}>{description}</p>}
 
+        {validationError && (
+          <div className="sa-banner error" role="alert">
+            {validationError}
+          </div>
+        )}
+
         {withReason && (
           <div className="sa-field">
             <label htmlFor="confirm-reason">{reasonLabel}</label>
             <input
               id="confirm-reason"
+              autoFocus
               required={minReasonLength > 0}
               minLength={minReasonLength || undefined}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (validationError) setValidationError('');
+              }}
             />
           </div>
         )}
@@ -69,6 +92,7 @@ export default function ConfirmDialog({
           </button>
           <button
             type="submit"
+            autoFocus={!withReason}
             className={`sa-btn ${tone === 'danger' ? 'danger' : 'primary'}`}
           >
             {confirmLabel}

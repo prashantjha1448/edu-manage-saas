@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   Bell,
@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.jsx';
 import {
+  navigateToSchoolDetail,
   selectPlatformAuth,
   setActiveTab,
   setSelectedSchoolId,
   toggleSidebar,
 } from '../store/authSlice.js';
 import {
+  formatApiError,
   useGetNotificationsFeedQuery,
   useGlobalSearchQuery,
   useLogoutPlatformMutation,
@@ -37,27 +39,80 @@ export default function EnterpriseLayout({ navItems, children }) {
   const { admin, activeTab, sidebarCollapsed } = useSelector(selectPlatformAuth);
   const [logoutPlatform, { isLoading: loggingOut }] = useLogoutPlatformMutation();
 
+  const searchContainerRef = useRef(null);
+  const notifContainerRef = useRef(null);
+
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [searchPage, setSearchPage] = useState(1);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(searchInput.trim()), 250);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchInput.trim());
+      setSearchPage(1);
+    }, 250);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const { data: searchResults, isFetching: searching } = useGlobalSearchQuery(debouncedQuery, {
-    skip: debouncedQuery.length < 1,
-  });
+  useEffect(() => {
+    function handlePointerDown(event) {
+      if (
+        searchOpen &&
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target)
+      ) {
+        setSearchOpen(false);
+      }
+      if (
+        notifOpen &&
+        notifContainerRef.current &&
+        !notifContainerRef.current.contains(event.target)
+      ) {
+        setNotifOpen(false);
+      }
+    }
 
-  const { data: notifications = [], refetch: refetchNotifs } = useGetNotificationsFeedQuery();
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setNotifOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [searchOpen, notifOpen]);
+
+  const {
+    data: searchResults,
+    isFetching: searching,
+    error: searchError,
+  } = useGlobalSearchQuery(
+    { q: debouncedQuery, page: searchPage, limit: 6 },
+    { skip: debouncedQuery.length < 1 },
+  );
+
+  const {
+    data: notifications = [],
+    error: notifError,
+    refetch: refetchNotifs,
+  } = useGetNotificationsFeedQuery();
 
   const ThemeIcon = THEME_ICON[theme] || Monitor;
 
-  function navigateToResult(tab, schoolId) {
-    if (schoolId) dispatch(setSelectedSchoolId(schoolId));
-    dispatch(setActiveTab(tab));
+  function navigateToResult(tab, schoolId, openDetail = false) {
+    if (openDetail && schoolId) {
+      dispatch(navigateToSchoolDetail(schoolId));
+    } else {
+      dispatch(setSelectedSchoolId(schoolId || ''));
+      dispatch(setActiveTab(tab));
+    }
     setSearchOpen(false);
     setNotifOpen(false);
   }
@@ -92,7 +147,10 @@ export default function EnterpriseLayout({ navItems, children }) {
                 className="sa-nav-btn"
                 title={item.label}
                 aria-current={activeTab === item.id ? 'page' : undefined}
-                onClick={() => dispatch(setActiveTab(item.id))}
+                onClick={() => {
+                  dispatch(setSelectedSchoolId(''));
+                  dispatch(setActiveTab(item.id));
+                }}
               >
                 <Icon size={17} aria-hidden="true" />
                 <span className="sa-nav-label">{item.label}</span>
@@ -111,7 +169,7 @@ export default function EnterpriseLayout({ navItems, children }) {
 
       <div className="sa-workspace">
         <header className="sa-topbar">
-          <div className="sa-search-wrap">
+          <div className="sa-search-wrap" ref={searchContainerRef}>
             <Search size={16} className="sa-search-icon" aria-hidden="true" />
             <input
               type="search"
@@ -119,8 +177,12 @@ export default function EnterpriseLayout({ navItems, children }) {
               aria-label="Global search across schools, leads, invoices, tickets"
               placeholder="Search schools, tickets, invoices, leads…"
               value={searchInput}
-              onFocus={() => setSearchOpen(true)}
+              onFocus={() => {
+                setNotifOpen(false);
+                setSearchOpen(true);
+              }}
               onChange={(e) => {
+                setNotifOpen(false);
                 setSearchInput(e.target.value);
                 setSearchOpen(true);
               }}
@@ -134,10 +196,15 @@ export default function EnterpriseLayout({ navItems, children }) {
                   </button>
                 </div>
                 {searching && <div className="sa-muted" style={{ marginTop: 8 }}>Searching…</div>}
-                {searchResults && (
+                {searchError && (
+                  <div className="sa-banner error" role="alert" style={{ marginTop: 8 }}>
+                    {formatApiError(searchError, 'Search failed.')}
+                  </div>
+                )}
+                {searchResults && !searchError && (
                   <>
                     {(searchResults.schools || []).map((s) => (
-                      <button key={`s-${s.id}`} type="button" className="sa-pop-item" onClick={() => navigateToResult('schools', s.id)}>
+                      <button key={`s-${s.id}`} type="button" className="sa-pop-item" onClick={() => navigateToResult('schools', s.id, true)}>
                         <strong>School:</strong> {s.name} ({s.code}) · <span className={`sa-badge ${statusTone(s.license_status)}`}>{s.license_status || 'none'}</span>
                       </button>
                     ))}
@@ -159,6 +226,31 @@ export default function EnterpriseLayout({ navItems, children }) {
                     {!(searchResults.schools?.length || searchResults.tickets?.length || searchResults.purchases?.length || searchResults.inquiries?.length) && !searching && (
                       <div className="sa-muted" style={{ marginTop: 8 }}>No matches found.</div>
                     )}
+                    {searchResults.pagination?.totalPages > 1 && (
+                      <div className="sa-actions" style={{ justifyContent: 'space-between', marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
+                          disabled={searchPage <= 1 || searching}
+                          onClick={() => setSearchPage((p) => Math.max(1, p - 1))}
+                        >
+                          Prev
+                        </button>
+                        <span className="sa-muted">
+                          Page {searchResults.pagination.page} / {searchResults.pagination.totalPages} ({searchResults.pagination.total} total)
+                        </span>
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          style={{ minHeight: 28, padding: '2px 10px', fontSize: 12 }}
+                          disabled={searchPage >= searchResults.pagination.totalPages || searching}
+                          onClick={() => setSearchPage((p) => p + 1)}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -166,14 +258,17 @@ export default function EnterpriseLayout({ navItems, children }) {
           </div>
 
           <div className="sa-actions">
-            <div className="sa-notif-wrap">
+            <div className="sa-notif-wrap" ref={notifContainerRef}>
               <button
                 type="button"
                 className="sa-btn"
+                aria-expanded={notifOpen}
                 aria-label={`Notifications (${notifications.length})`}
                 onClick={() => {
-                  setNotifOpen((v) => !v);
-                  if (!notifOpen) refetchNotifs();
+                  const nextOpen = !notifOpen;
+                  setSearchOpen(false);
+                  setNotifOpen(nextOpen);
+                  if (nextOpen) refetchNotifs();
                 }}
               >
                 <Bell size={15} aria-hidden="true" />
@@ -187,7 +282,12 @@ export default function EnterpriseLayout({ navItems, children }) {
                       Close
                     </button>
                   </div>
-                  {notifications.length === 0 ? (
+                  {notifError && (
+                    <div className="sa-banner error" role="alert" style={{ marginTop: 8 }}>
+                      {formatApiError(notifError, 'Failed to load alerts.')}
+                    </div>
+                  )}
+                  {!notifError && notifications.length === 0 ? (
                     <div className="sa-muted" style={{ marginTop: 8 }}>No active alerts — all systems nominal.</div>
                   ) : (
                     notifications.map((n) => (
@@ -195,7 +295,7 @@ export default function EnterpriseLayout({ navItems, children }) {
                         key={n.id}
                         type="button"
                         className="sa-pop-item"
-                        onClick={() => navigateToResult(n.targetTab, n.schoolId)}
+                        onClick={() => navigateToResult(n.targetTab, n.schoolId, n.targetTab === 'schools')}
                       >
                         <div>
                           <span className={`sa-badge ${statusTone(n.severity === 'danger' ? 'critical' : n.severity === 'warn' ? 'warn' : 'active')}`}>

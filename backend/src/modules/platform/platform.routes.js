@@ -51,6 +51,13 @@ const platformAuthLimiter = createRateLimiter({
   message: 'Too many platform sign-in attempts. Please try again shortly.',
 });
 
+const platformSearchLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  prefix: 'rl:platform-search',
+  message: 'Too many search requests. Please slow down.',
+});
+
 // Public Demo Lead Intake (called from landing/ site)
 router.post('/inquiries', inquiryLimiter, createInquiry);
 
@@ -65,7 +72,7 @@ router.use(authenticatePlatformAdmin);
 
 router.get('/auth/me', platformMe);
 router.get('/analytics/overview', getAnalyticsOverview);
-router.get('/search', getGlobalSearch);
+router.get('/search', platformSearchLimiter, getGlobalSearch);
 router.get('/notifications', getNotificationsFeed);
 router.get('/plans', getPlans);
 

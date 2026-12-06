@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { Activity, Plus, RefreshCw, Ticket } from 'lucide-react';
+import { selectPlatformAuth } from '../store/authSlice.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import PaginationControls from './PaginationControls.jsx';
 import {
@@ -12,9 +14,10 @@ import {
 import { compactObject, formatDateTime, statusTone } from '../utils/formatters.js';
 
 export default function TicketsCrashesPanel({ schools }) {
+  const { selectedSchoolId } = useSelector(selectPlatformAuth);
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
-  const [ticketSchoolFilter, setTicketSchoolFilter] = useState('');
+  const [ticketSchoolFilter, setTicketSchoolFilter] = useState(selectedSchoolId || '');
   const [ticketPage, setTicketPage] = useState(1);
   const [ticketConfirm, setTicketConfirm] = useState(null);
   const [showNewTicket, setShowNewTicket] = useState(false);
@@ -30,8 +33,14 @@ export default function TicketsCrashesPanel({ schools }) {
     description: '',
   });
 
-  const [errorSchoolFilter, setErrorSchoolFilter] = useState('');
+  const [errorSchoolFilter, setErrorSchoolFilter] = useState(selectedSchoolId || '');
   const [crashesOnly, setCrashesOnly] = useState(true);
+
+  useEffect(() => {
+    setTicketSchoolFilter(selectedSchoolId || '');
+    setErrorSchoolFilter(selectedSchoolId || '');
+    setTicketPage(1);
+  }, [selectedSchoolId]);
 
   const {
     data: tickets = [],
@@ -104,12 +113,14 @@ export default function TicketsCrashesPanel({ schools }) {
   }
 
   const PAGE_SIZE = 12;
-  const pagedTickets = tickets.slice((ticketPage - 1) * PAGE_SIZE, ticketPage * PAGE_SIZE);
+  const totalTicketPages = Math.max(1, Math.ceil(tickets.length / PAGE_SIZE));
+  const safeTicketPage = Math.min(ticketPage, totalTicketPages);
+  const pagedTickets = tickets.slice((safeTicketPage - 1) * PAGE_SIZE, safeTicketPage * PAGE_SIZE);
 
   return (
     <section aria-label="Support Tickets and Software Crash Monitor">
-      {banner && <div className={`sa-banner ${banner.type}`}>{banner.text}</div>}
-      {ticketErr && <div className="sa-banner error">{formatApiError(ticketErr)}</div>}
+      {banner && <div className={`sa-banner ${banner.type}`} role="status">{banner.text}</div>}
+      {ticketErr && <div className="sa-banner error" role="alert">{formatApiError(ticketErr)}</div>}
 
       <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
@@ -126,7 +137,10 @@ export default function TicketsCrashesPanel({ schools }) {
             <select
               aria-label="Filter tickets by school"
               value={ticketSchoolFilter}
-              onChange={(e) => setTicketSchoolFilter(e.target.value)}
+              onChange={(e) => {
+                setTicketSchoolFilter(e.target.value);
+                setTicketPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               <option value="">All Schools</option>
@@ -137,7 +151,10 @@ export default function TicketsCrashesPanel({ schools }) {
             <select
               aria-label="Filter tickets by status"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setTicketPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               <option value="">All Statuses</option>
@@ -149,7 +166,10 @@ export default function TicketsCrashesPanel({ schools }) {
             <select
               aria-label="Filter tickets by priority"
               value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value)}
+              onChange={(e) => {
+                setPriorityFilter(e.target.value);
+                setTicketPage(1);
+              }}
               style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
             >
               <option value="">All Priorities</option>
@@ -307,7 +327,7 @@ export default function TicketsCrashesPanel({ schools }) {
         </div>
         <PaginationControls
           totalItems={tickets.length}
-          page={ticketPage}
+          page={safeTicketPage}
           pageSize={PAGE_SIZE}
           onPageChange={setTicketPage}
         />

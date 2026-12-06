@@ -141,7 +141,8 @@ export const platformApi = createApi({
     }),
 
     globalSearch: builder.query({
-      query: (q) => `/platform/search?q=${encodeURIComponent(q)}&limit=6`,
+      query: ({ q, page = 1, limit = 6 }) =>
+        `/platform/search?q=${encodeURIComponent(q)}&page=${page}&limit=${limit}`,
       transformResponse: (res) => res?.data,
     }),
 

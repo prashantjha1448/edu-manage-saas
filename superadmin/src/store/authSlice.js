@@ -41,6 +41,7 @@ const initialState = {
   loading: true,
   activeTab: 'overview',
   selectedSchoolId: '',
+  detailSchoolId: '',
   sidebarCollapsed: false,
 };
 
@@ -62,12 +63,25 @@ const authSlice = createSlice({
       state.accessToken = null;
       state.devBypassNotice = false;
       state.loading = false;
+      state.detailSchoolId = '';
     },
     setActiveTab(state, action) {
       state.activeTab = action.payload;
+      if (action.payload === 'schools') {
+        state.detailSchoolId = '';
+      }
     },
     setSelectedSchoolId(state, action) {
       state.selectedSchoolId = action.payload ? String(action.payload) : '';
+    },
+    setDetailSchoolId(state, action) {
+      state.detailSchoolId = action.payload ? String(action.payload) : '';
+    },
+    navigateToSchoolDetail(state, action) {
+      const id = action.payload ? String(action.payload) : '';
+      state.activeTab = 'schools';
+      state.selectedSchoolId = id;
+      state.detailSchoolId = id;
     },
     toggleSidebar(state) {
       state.sidebarCollapsed = !state.sidebarCollapsed;
@@ -99,6 +113,8 @@ export const {
   clearPlatformSession,
   setActiveTab,
   setSelectedSchoolId,
+  setDetailSchoolId,
+  navigateToSchoolDetail,
   toggleSidebar,
 } = authSlice.actions;
 

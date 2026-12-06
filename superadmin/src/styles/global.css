@@ -602,4 +602,18 @@ body {
     border-right: none;
     border-bottom: 1px solid var(--line);
   }
+  .sa-shell.collapsed .sa-nav-label,
+  .sa-shell.collapsed .sa-brand-text,
+  .sa-shell.collapsed .sa-side-foot-text {
+    display: inline;
+  }
+  .sa-shell.collapsed .sa-nav-btn {
+    justify-content: flex-start;
+    padding: 8px 12px;
+  }
+  .sa-notif-popover {
+    left: 0;
+    right: auto;
+    max-width: calc(100vw - 24px);
+  }
 }

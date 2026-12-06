@@ -37,6 +37,12 @@ import {
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
 import {
+  buildPlatformNotificationItems,
+  computeNormalizedMrrPaise,
+  escapeLikePattern,
+} from '../src/modules/platform/platform.repository.js';
+import { globalSearchQuerySchema } from '../src/modules/platform/platform.schema.js';
+import {
   signAccessToken,
   signPlatformAccessToken,
   verifyAccessToken,
@@ -394,6 +400,21 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
     const unauthNotifs = await fetch(`${baseUrl}/api/v1/platform/notifications`);
     assert.equal(unauthNotifs.status, 401);
 
+    const schoolOnSearch = await fetch(`${baseUrl}/api/v1/platform/search?q=dps`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnSearch.status, 401);
+
+    const schoolOnNotifs = await fetch(`${baseUrl}/api/v1/platform/notifications`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnNotifs.status, 401);
+
+    const schoolOnAnalytics = await fetch(`${baseUrl}/api/v1/platform/analytics/overview`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnAnalytics.status, 401);
+
     const unauthSchoolTickets = await fetch(`${baseUrl}/api/v1/schools/1/admin/support-tickets`);
     assert.equal(unauthSchoolTickets.status, 401);
   });
@@ -521,6 +542,77 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       ],
     });
     assert.equal(notifRes.length, 1);
+
+    // Regression: normalized MRR handles monthly, quarterly, semi-annual, annual & ignores zero/invalid
+    const normalizedMrr = computeNormalizedMrrPaise([
+      {
+        amount_paise: 100000,
+        billing_period_start: '2026-11-01T00:00:00Z',
+        billing_period_end: '2026-12-01T00:00:00Z',
+      },
+      {
+        amount_paise: 12000000,
+        billing_period_start: '2026-01-01T00:00:00Z',
+        billing_period_end: '2027-01-01T00:00:00Z',
+      },
+      {
+        amount_paise: 300000,
+        billing_period_start: '2026-10-01T00:00:00Z',
+        billing_period_end: '2026-12-30T00:00:00Z',
+      },
+      { amount_paise: 0 },
+    ]);
+    assert.equal(normalizedMrr, 100000 + 1000000 + 100000);
+
+    // Regression: search validation & SQL wildcard escaping
+    assert.throws(() => globalSearchQuerySchema.parse({ q: '   ' }));
+    assert.throws(() => globalSearchQuerySchema.parse({ q: 'a'.repeat(121) }));
+    assert.throws(() => globalSearchQuerySchema.parse({ q: 'dps', limit: 25 }));
+    assert.throws(() => globalSearchQuerySchema.parse({ q: 'dps', page: 0 }));
+    const parsedSearch = globalSearchQuerySchema.parse({ q: '  100%_dps\\  ', page: '2', limit: '6' });
+    assert.equal(parsedSearch.page, 2);
+    assert.equal(escapeLikePattern(parsedSearch.q), '100\\%\\_dps\\\\');
+
+    // Regression: repeated 5xx crash alerts on the same route deduplicate cleanly
+    const dedupedNotifs = buildPlatformNotificationItems({
+      crashes: [
+        {
+          id: 10,
+          school_id: 5,
+          school_code: 'SCH-5',
+          method: 'POST',
+          route: '/api/v1/fees/pay',
+          status_code: 500,
+          occurrences: 4,
+          message: 'DB timeout',
+          created_at: '2026-12-06T10:00:00Z',
+        },
+        {
+          id: 11,
+          school_id: 5,
+          school_code: 'SCH-5',
+          method: 'POST',
+          route: '/api/v1/fees/pay',
+          status_code: 500,
+          occurrences: 4,
+          message: 'DB timeout',
+          created_at: '2026-12-06T10:01:00Z',
+        },
+        {
+          id: 12,
+          school_id: 5,
+          school_code: 'SCH-5',
+          method: 'GET',
+          route: '/api/v1/students',
+          status_code: 502,
+          occurrences: 1,
+          message: 'Upstream failure',
+          created_at: '2026-12-06T10:02:00Z',
+        },
+      ],
+    });
+    assert.equal(dedupedNotifs.length, 2);
+    assert.match(dedupedNotifs[0].detail, /4x in 24h/);
   });
 
   it(
@@ -596,6 +688,31 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
            VALUES ('TKT-TMP-001', $1, 'Tmp Principal', 'bug', 'critical', 'Sync crash', 'App crashed on submit')`,
           [schoolId]
         );
+
+        // Verify escaped wildcard query does not match unrelated schools
+        const escapedPattern = `%${escapeLikePattern('100%_NO_MATCH')}%`;
+        const wildcardMatch = await client.query(
+          `SELECT id FROM schools WHERE name ILIKE $1 ESCAPE '\\'`,
+          [escapedPattern]
+        );
+        assert.equal(wildcardMatch.rows.length, 0);
+
+        // Verify expired license with past next_due_at is excluded from active overdue alert filter
+        await client.query(
+          `UPDATE school_licenses
+           SET status = 'expired', next_due_at = NOW() - INTERVAL '5 days'
+           WHERE school_id = $1`,
+          [schoolId]
+        );
+        const expiredOverdue = await client.query(
+          `SELECT school_id FROM school_licenses
+           WHERE school_id = $1
+             AND status IN ('active', 'grace', 'limited')
+             AND next_due_at IS NOT NULL
+             AND next_due_at < NOW()`,
+          [schoolId]
+        );
+        assert.equal(expiredOverdue.rows.length, 0);
       } finally {
         await client.query('ROLLBACK');
         client.release();

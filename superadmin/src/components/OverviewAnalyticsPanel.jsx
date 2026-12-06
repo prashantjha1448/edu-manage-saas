@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { setActiveTab, setSelectedSchoolId } from '../store/authSlice.js';
+import { navigateToSchoolDetail, setActiveTab } from '../store/authSlice.js';
 import {
   formatApiError,
   useGetAnalyticsOverviewQuery,
@@ -45,6 +45,14 @@ export default function OverviewAnalyticsPanel({ schools }) {
     return (
       <div className="sa-banner error" role="alert">
         {formatApiError(error, 'Unable to load analytics overview (approve migration 031 if not applied yet).')}
+      </div>
+    );
+  }
+
+  if (!data && isFetching) {
+    return (
+      <div className="sa-card" role="status" aria-live="polite">
+        Loading platform analytics…
       </div>
     );
   }
@@ -165,11 +173,11 @@ export default function OverviewAnalyticsPanel({ schools }) {
         <div className="sa-kpi">
           <div className="sa-actions sa-muted">
             <CreditCard size={15} aria-hidden="true" />
-            <span>Monthly Revenue (MRR)</span>
+            <span>Monthly Recurring Revenue (MRR)</span>
           </div>
-          <strong>{formatInr(billing.monthRevenuePaise)}</strong>
+          <strong>{formatInr(billing.mrrPaise)}</strong>
           <div className="sa-muted" style={{ marginTop: 4 }}>
-            Lifetime collected: {formatInr(billing.totalRevenuePaise)} · Overdue dues: {billing.overdueDueCount}
+            This month collected: {formatInr(billing.monthRevenuePaise)} · Overdue dues: {billing.overdueDueCount}
           </div>
         </div>
 
@@ -303,7 +311,9 @@ export default function OverviewAnalyticsPanel({ schools }) {
 
           {schoolsSummary.expiringLicenses?.length > 0 && (
             <div className="sa-subcard" style={{ marginBottom: 12 }}>
-              <strong style={{ fontSize: 13 }}>Expiring Within 30 Days ({schoolsSummary.expiringLicenses.length})</strong>
+              <strong style={{ fontSize: 13 }}>
+                Expiring Within 30 Days ({schoolsSummary.expiringLicensesCount ?? schoolsSummary.expiringLicenses.length})
+              </strong>
               <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 13 }}>
                 {schoolsSummary.expiringLicenses.map((lic) => (
                   <li key={lic.id}>
@@ -312,10 +322,7 @@ export default function OverviewAnalyticsPanel({ schools }) {
                       type="button"
                       className="sa-btn"
                       style={{ minHeight: 24, padding: '1px 8px', fontSize: 11 }}
-                      onClick={() => {
-                        dispatch(setSelectedSchoolId(lic.id));
-                        dispatch(setActiveTab('schools'));
-                      }}
+                      onClick={() => dispatch(navigateToSchoolDetail(lic.id))}
                     >
                       Renew
                     </button>
