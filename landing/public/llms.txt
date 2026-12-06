@@ -1,0 +1,23 @@
+# SchoolHub
+
+> SchoolHub is a multi-school management platform. Admins use the web app, and teachers, students, parents, guards and drivers use the Android app.
+
+## What SchoolHub does
+- Runs daily school workflows across attendance, homework, results, online fees, and bus transport.
+- Keeps each school's records strictly separated so schools cannot view or edit another school's data.
+- Supports multiple roles under one login (for example, a teacher who is also a parent can switch between their teacher account and each child's account without logging out).
+
+## Roles and platforms
+- **School Admin**: Desktop web application (`Web`).
+- **Teacher, Student, Parent, Guard, Driver**: Mobile application (`Android`).
+
+## Answers to common questions
+- **What is SchoolHub?** SchoolHub is a multi-school management platform. Admins use the web app, and teachers, students, parents, guards and drivers use the mobile app.
+- **Can one person be both a teacher and a parent?** Yes. One login holds every role a person has, and they switch between their teacher account and each child's account without logging out.
+- **Is our school's data private?** Yes. Every school's data is kept separate, and each person sees only the records their role allows.
+- **Can parents pay fees online?** Yes. Parents see dues for each child and pay online, and the school receives a receipt for every payment.
+
+## Public routes
+- Home: /
+- Sitemap: /sitemap.xml
+- Robots: /robots.txt
