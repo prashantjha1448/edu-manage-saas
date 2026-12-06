@@ -46,9 +46,14 @@ test("L1 prerendered home HTML renders all 5 sections with exact prototype copy 
     assert.equal(html.includes(cardTitle), true, `Missing benefit card: ${cardTitle}`);
   }
 
-  // Section 4: Partners marquee + sr summary
+  // Section 4: Partners stats (above) + marquee (bottom) + sr summary
   assert.equal(html.includes('id="partners"'), true);
   assert.equal(html.includes("Schools that run on SchoolHub."), true);
+  assert.equal(html.includes("Connected schools"), true);
+  assert.equal(html.includes("Years of expertise"), true);
+  const statsIdx = html.indexOf("partner-stats");
+  const marqIdx = html.indexOf('class="marq"');
+  assert.ok(statsIdx > 0 && marqIdx > statsIdx, "Stats must render above moving marquee");
   assert.equal(
     html.includes("Partner schools using SchoolHub appear here."),
     true

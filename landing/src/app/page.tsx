@@ -1,25 +1,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { HomeMotion } from "@/components/HomeMotion";
-import { siteConfig } from "@/config/site";
+import { DATA_CONTENT } from "@/config/Data_content";
 import { buildHomeGraphSchema, JsonLd } from "@/lib/jsonld";
 import { buildMetadata } from "@/lib/seo";
 
 export const metadata = buildMetadata({
-  title: "SchoolHub: School management, beautifully simple",
-  description:
-    "SchoolHub is a multi-school management platform. Run attendance, homework, results, fees and transport from one calm app on web and mobile.",
+  title: DATA_CONTENT.seo.homeTitle,
+  description: DATA_CONTENT.seo.homeDescription,
   path: "/",
-  ogTitle: "SchoolHub: school management, beautifully simple",
-  ogDescription:
-    "Attendance, homework, results, fees and transport in one app for every school role.",
+  ogTitle: DATA_CONTENT.seo.ogTitle,
+  ogDescription: DATA_CONTENT.seo.ogDescription,
 });
 
 const CHART_HEIGHTS = ["40%", "65%", "50%", "85%", "60%", "95%", "70%"] as const;
 
 export default function HomePage() {
-  const revealWords = siteConfig.benefits.revealStatement.trim().split(/\s+/);
-  const { webAdminPreview, mobileAppPreview } = siteConfig.mediaSlots;
+  const revealWords = DATA_CONTENT.benefits.revealStatement.trim().split(/\s+/);
+  const { webAdminPreview, mobileAppPreview } = DATA_CONTENT.hero;
 
   return (
     <>
@@ -27,17 +25,17 @@ export default function HomePage() {
       <HomeMotion />
 
       <main id="main">
-        {/* 1. What SchoolHub is + Vision Pro device stage */}
+        {/* 1. What the application is + Vision Pro device stage */}
         <section className="hero" id="hero">
           <div className="hero-in">
-            <h1>{siteConfig.hero.headline}</h1>
-            <p className="lead">{siteConfig.hero.lead}</p>
+            <h1>{DATA_CONTENT.hero.headline}</h1>
+            <p className="lead">{DATA_CONTENT.hero.lead}</p>
             <div className="cta">
-              <Link className="btn" href={siteConfig.primaryCta.href}>
-                {siteConfig.primaryCta.label}
+              <Link className="btn" href={DATA_CONTENT.primaryCta.href}>
+                {DATA_CONTENT.primaryCta.label}
               </Link>
-              <Link className="btn g" href={siteConfig.hero.secondaryCtaHref}>
-                {siteConfig.hero.secondaryCtaLabel}
+              <Link className="btn g" href={DATA_CONTENT.hero.secondaryCtaHref}>
+                {DATA_CONTENT.hero.secondaryCtaLabel}
               </Link>
             </div>
           </div>
@@ -102,10 +100,10 @@ export default function HomePage() {
         {/* 2. Four easy steps pinned walkthrough */}
         <section id="how" aria-labelledby="how-t">
           <h2 className="how-h" id="how-t">
-            {siteConfig.howItWorks.heading}
+            {DATA_CONTENT.howItWorks.heading}
           </h2>
           <div className="sw">
-            {siteConfig.howItWorks.steps.map((step) => (
+            {DATA_CONTENT.howItWorks.steps.map((step) => (
               <div className="step" key={step.number}>
                 <div className="num" aria-hidden="true">
                   {step.number}
@@ -134,7 +132,7 @@ export default function HomePage() {
               ))}
             </p>
             <div className="cards">
-              {siteConfig.benefits.cards.map((card) => (
+              {DATA_CONTENT.benefits.cards.map((card) => (
                 <article className="card" key={card.title}>
                   <h3>{card.title}</h3>
                   <p>{card.description}</p>
@@ -144,28 +142,58 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* 4. Partner schools infinite marquee (placeholder tiles until real partners exist) */}
+        {/* 4. Total clients & years of expertise above moving partner logos at the bottom */}
         <section id="partners">
           <div className="wrap">
-            <h2>{siteConfig.partners.heading}</h2>
+            <h2>{DATA_CONTENT.partners.heading}</h2>
+
+            <div className="partner-stats">
+              {DATA_CONTENT.partners.stats.map((stat) => (
+                <div className="stat-card" key={stat.id}>
+                  <span className="stat-val">{stat.value}</span>
+                  <span className="stat-label">{stat.label}</span>
+                </div>
+              ))}
+            </div>
           </div>
+
           <div className="marq" aria-hidden="true">
             <div className="track" id="track">
-              {siteConfig.partners.placeholders.map((partner) => (
+              {DATA_CONTENT.partners.items.map((partner) => (
                 <div className="p" key={partner.id}>
-                  <i>{partner.badge}</i>
+                  {partner.logoUrl ? (
+                    <Image
+                      className="p-logo"
+                      src={partner.logoUrl}
+                      alt=""
+                      width={32}
+                      height={32}
+                    />
+                  ) : (
+                    <i>{partner.badge}</i>
+                  )}
                   <span>{partner.name}</span>
                 </div>
               ))}
-              {siteConfig.partners.placeholders.map((partner) => (
+              {DATA_CONTENT.partners.items.map((partner) => (
                 <div className="p p-clone" key={`${partner.id}-clone`}>
-                  <i>{partner.badge}</i>
+                  {partner.logoUrl ? (
+                    <Image
+                      className="p-logo"
+                      src={partner.logoUrl}
+                      alt=""
+                      width={32}
+                      height={32}
+                    />
+                  ) : (
+                    <i>{partner.badge}</i>
+                  )}
                   <span>{partner.name}</span>
                 </div>
               ))}
             </div>
           </div>
-          <p className="sr">{siteConfig.partners.screenReaderSummary}</p>
+          <p className="sr">{DATA_CONTENT.partners.screenReaderSummary}</p>
         </section>
       </main>
     </>

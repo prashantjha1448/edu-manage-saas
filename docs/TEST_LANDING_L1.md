@@ -25,9 +25,11 @@ Open `http://localhost:3001/` in Chrome/Safari.
 4. **Scroll through Section 3 (`#why` — Benefits):**
    - Large statement (`One app for the whole school...`) brightens word by word with scroll.
    - All 4 benefit cards (`One login, every role.`, `Less paperwork.`, `Private by design.`, `Made for phones.`) enter together once when reaching view.
-5. **Inspect Section 4 (`#partners` — Partners):**
-   - Horizontal marquee of placeholder school tiles (`A Partner school` .. `H Partner school`) scrolls continuously in a seamless infinite loop with soft left/right edge fade.
+5. **Inspect Section 4 (`#partners` — Stats Above + Moving Partners Below):**
+   - Directly below `Schools that run on SchoolHub.`, verify the 2 stat cards (`Connected schools` and `Years of expertise`) render cleanly **above** the moving partner strip.
+   - Below the stats, verify the horizontal marquee of placeholder school tiles (`A Partner school` .. `H Partner school`) scrolls continuously in a seamless infinite loop with soft left/right edge fade.
    - Hover the mouse over the marquee: scrolling pauses smoothly; move cursor away: scrolling resumes.
+   - Test single-file editing: edit any text, stat value, image path, or partner name in `landing/src/config/Data_content.ts` and confirm the page and `/llms.txt` reflect the change immediately in `npm run dev`.
 6. **Inspect Section 5 (`#contact` — Footer):**
    - Click `"Request a demo"` or `"See how it works"` in the nav/hero: Lenis smoothly scrolls to the section without jumpiness.
    - Expand/collapse all 4 native `<details>` FAQ questions (`Questions, answered.`).
