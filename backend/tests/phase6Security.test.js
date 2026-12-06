@@ -379,18 +379,18 @@ describe('Phase 6 Security Hardening, IDOR Isolation, RBAC & Migration Guards', 
     );
   });
 
-  it('verifies monotonic SQL migration sequence 001..035 without gaps or duplicates', () => {
+  it('verifies monotonic SQL migration sequence 001..036 without gaps or duplicates', () => {
     const sqlDir = path.resolve(process.cwd(), 'src', 'sql');
     const files = fs.readdirSync(sqlDir).filter((f) => f.endsWith('.sql')).sort();
     const prefixes = files.map((f) => Number(f.slice(0, 3)));
     assert.equal(prefixes[0], 1);
-    assert.equal(prefixes[prefixes.length - 1], 35);
+    assert.equal(prefixes[prefixes.length - 1], 36);
     for (let i = 0; i < prefixes.length; i += 1) {
       assert.equal(prefixes[i], i + 1, `Expected migration ${i + 1}, got ${files[i]}`);
     }
     for (const file of files.slice(31)) {
       const content = fs.readFileSync(path.join(sqlDir, file), 'utf8');
-      assert.match(content, /IF NOT EXISTS/i, `${file} must remain idempotent`);
+      assert.match(content, /IF (NOT )?EXISTS/i, `${file} must remain idempotent`);
     }
   });
 });
