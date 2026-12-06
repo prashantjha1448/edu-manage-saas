@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import VerificationDocumentsSection from './VerificationDocumentsSection.jsx';
 import {
   formatApiError,
   useCreateSchoolAdminMutation,
@@ -78,6 +79,23 @@ export default function SchoolDetailPanel({
     board: '',
     city: '',
     state: '',
+    udiseCode: '',
+    affiliationNumber: '',
+    addressLine: '',
+    pinCode: '',
+    registrationType: '',
+    registrationName: '',
+    registrationNumber: '',
+    panNumber: '',
+    gstin: '',
+    websiteUrl: '',
+    authorizedPersonName: '',
+    authorizedPersonDesignation: '',
+    authorizedPersonPhone: '',
+    authorizedPersonEmail: '',
+    billingContactName: '',
+    billingContactEmail: '',
+    billingContactPhone: '',
   });
   const [managerForm, setManagerForm] = useState({
     accountManagerName: '',
@@ -117,6 +135,23 @@ export default function SchoolDetailPanel({
         board: data.school.board || '',
         city: data.school.city || '',
         state: data.school.state || '',
+        udiseCode: data.school.udise_code || '',
+        affiliationNumber: data.school.affiliation_number || '',
+        addressLine: data.school.address_line || '',
+        pinCode: data.school.pin_code || '',
+        registrationType: data.school.registration_type || '',
+        registrationName: data.school.registration_name || '',
+        registrationNumber: data.school.registration_number || '',
+        panNumber: data.school.pan_number || '',
+        gstin: data.school.gstin || '',
+        websiteUrl: data.school.website_url || '',
+        authorizedPersonName: data.school.authorized_person_name || '',
+        authorizedPersonDesignation: data.school.authorized_person_designation || '',
+        authorizedPersonPhone: data.school.authorized_person_phone || '',
+        authorizedPersonEmail: data.school.authorized_person_email || '',
+        billingContactName: data.school.billing_contact_name || '',
+        billingContactEmail: data.school.billing_contact_email || '',
+        billingContactPhone: data.school.billing_contact_phone || '',
       });
       setManagerForm({
         accountManagerName: data.school.account_manager_name || '',
@@ -144,7 +179,16 @@ export default function SchoolDetailPanel({
   }
   if (!data?.school) return null;
 
-  const { school, admins = [], usage = {}, purchases = [], tickets = [], recentErrors = [] } = data;
+  const {
+    school,
+    admins = [],
+    verificationChecks = [],
+    documents = [],
+    usage = {},
+    purchases = [],
+    tickets = [],
+    recentErrors = [],
+  } = data;
   const featureEntries = extractFeatureEntries(school.feature_flags);
 
   async function confirmProfileSave(reason) {
@@ -161,6 +205,23 @@ export default function SchoolDetailPanel({
         board: profileForm.board.trim(),
         city: profileForm.city.trim(),
         state: profileForm.state.trim(),
+        udiseCode: profileForm.udiseCode.trim(),
+        affiliationNumber: profileForm.affiliationNumber.trim(),
+        addressLine: profileForm.addressLine.trim(),
+        pinCode: profileForm.pinCode.trim(),
+        registrationType: profileForm.registrationType,
+        registrationName: profileForm.registrationName.trim(),
+        registrationNumber: profileForm.registrationNumber.trim(),
+        panNumber: profileForm.panNumber.trim().toUpperCase(),
+        gstin: profileForm.gstin.trim().toUpperCase(),
+        websiteUrl: profileForm.websiteUrl.trim(),
+        authorizedPersonName: profileForm.authorizedPersonName.trim(),
+        authorizedPersonDesignation: profileForm.authorizedPersonDesignation.trim(),
+        authorizedPersonPhone: profileForm.authorizedPersonPhone.trim(),
+        authorizedPersonEmail: profileForm.authorizedPersonEmail.trim(),
+        billingContactName: profileForm.billingContactName.trim(),
+        billingContactEmail: profileForm.billingContactEmail.trim(),
+        billingContactPhone: profileForm.billingContactPhone.trim(),
         reason,
       }).unwrap();
       setBanner({ type: 'ok', text: `School profile updated and audited for ${school.name}.` });
@@ -400,6 +461,66 @@ export default function SchoolDetailPanel({
               <input id="sp-state" value={profileForm.state} onChange={(e) => setProfileForm({ ...profileForm, state: e.target.value })} />
             </div>
           </div>
+          <div className="sa-form-row">
+            <div className="sa-field">
+              <label htmlFor="sp-udise">UDISE+ Code</label>
+              <input id="sp-udise" value={profileForm.udiseCode} onChange={(e) => setProfileForm({ ...profileForm, udiseCode: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-affil">Affiliation Number</label>
+              <input id="sp-affil" value={profileForm.affiliationNumber} onChange={(e) => setProfileForm({ ...profileForm, affiliationNumber: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-addr">Full Address</label>
+              <input id="sp-addr" value={profileForm.addressLine} onChange={(e) => setProfileForm({ ...profileForm, addressLine: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-pin">PIN Code</label>
+              <input id="sp-pin" value={profileForm.pinCode} onChange={(e) => setProfileForm({ ...profileForm, pinCode: e.target.value })} />
+            </div>
+          </div>
+          <div className="sa-form-row">
+            <div className="sa-field">
+              <label htmlFor="sp-regtype">Registration Type</label>
+              <select id="sp-regtype" value={profileForm.registrationType} onChange={(e) => setProfileForm({ ...profileForm, registrationType: e.target.value })}>
+                <option value="">Not specified</option>
+                <option value="trust">Trust</option>
+                <option value="society">Society</option>
+                <option value="company">Company</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-regname">Registration Name</label>
+              <input id="sp-regname" value={profileForm.registrationName} onChange={(e) => setProfileForm({ ...profileForm, registrationName: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-regnum">Registration Number</label>
+              <input id="sp-regnum" value={profileForm.registrationNumber} onChange={(e) => setProfileForm({ ...profileForm, registrationNumber: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-pan">School / Trust PAN</label>
+              <input id="sp-pan" value={profileForm.panNumber} onChange={(e) => setProfileForm({ ...profileForm, panNumber: e.target.value.toUpperCase() })} />
+            </div>
+          </div>
+          <div className="sa-form-row">
+            <div className="sa-field">
+              <label htmlFor="sp-gstin">GSTIN</label>
+              <input id="sp-gstin" value={profileForm.gstin} onChange={(e) => setProfileForm({ ...profileForm, gstin: e.target.value.toUpperCase() })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-web">Website</label>
+              <input id="sp-web" value={profileForm.websiteUrl} onChange={(e) => setProfileForm({ ...profileForm, websiteUrl: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-auth-name">Authorized Signatory Name</label>
+              <input id="sp-auth-name" value={profileForm.authorizedPersonName} onChange={(e) => setProfileForm({ ...profileForm, authorizedPersonName: e.target.value })} />
+            </div>
+            <div className="sa-field">
+              <label htmlFor="sp-bill-email">Billing Contact Email</label>
+              <input id="sp-bill-email" type="email" value={profileForm.billingContactEmail} onChange={(e) => setProfileForm({ ...profileForm, billingContactEmail: e.target.value })} />
+            </div>
+          </div>
           <div className="sa-actions">
             <button type="submit" className="sa-btn primary" disabled={savingProfile}>
               Edit School Details
@@ -409,24 +530,46 @@ export default function SchoolDetailPanel({
       )}
 
       {section === 'verification' && (
-        <div className="sa-subcard">
-          <h2 style={{ margin: '0 0 8px', fontSize: 17 }}>Verification Details</h2>
-          <p className="sa-muted">
-            Board: <strong>{school.board || '—'}</strong> · City/State: <strong>{[school.city, school.state].filter(Boolean).join(', ') || '—'}</strong> · Subdomain: <strong>{school.slug || '—'}</strong>
-          </p>
-          <p className="sa-muted" style={{ marginBottom: 0 }}>
-            Full 6-step authenticity verification checks (UDISE+, Board Affiliation, Phone Callback, Email Verification, Authorization Letter Review, Agreement Sign-off) arrive in Phase 2 (`migration 032`).
-          </p>
+        <div className="sa-stack">
+          <div className="sa-subcard">
+            <div className="sa-actions" style={{ justifyContent: 'space-between' }}>
+              <div>
+                <h2 style={{ margin: '0 0 6px', fontSize: 17 }}>Verification Details</h2>
+                <div className="sa-muted">
+                  Status: <strong>{school.verification_status || 'active'}</strong> · Board: <strong>{school.board || '—'}</strong> · UDISE: <strong className="sa-mono">{school.udise_code || '—'}</strong> · Affiliation: <strong className="sa-mono">{school.affiliation_number || '—'}</strong>
+                </div>
+                {school.verified_at && (
+                  <div className="sa-muted" style={{ marginTop: 4 }}>
+                    Verified At: {formatDateTime(school.verified_at)}{school.verified_by_name ? ` by ${school.verified_by_name}` : ''}
+                  </div>
+                )}
+              </div>
+              <span className={`sa-badge ${statusTone(school.verification_status || 'active')}`}>
+                {school.verification_status || 'active'}
+              </span>
+            </div>
+          </div>
+
+          <VerificationDocumentsSection
+            mode="school"
+            entityId={school.id}
+            verificationChecks={verificationChecks}
+            documents={documents}
+            sectionMode="checks"
+            onStatusBanner={setBanner}
+          />
         </div>
       )}
 
       {section === 'documents' && (
-        <div className="sa-subcard">
-          <h2 style={{ margin: '0 0 8px', fontSize: 17 }}>Private Verification Documents</h2>
-          <p className="sa-muted" style={{ margin: 0 }}>
-            Registration certificates, affiliation certificates, letterhead authorizations, and signed agreements with short-lived authenticated signed URLs arrive in Phase 2 (`migration 032`). No Aadhaar or personal identity files are ever collected.
-          </p>
-        </div>
+        <VerificationDocumentsSection
+          mode="school"
+          entityId={school.id}
+          verificationChecks={verificationChecks}
+          documents={documents}
+          sectionMode="documents"
+          onStatusBanner={setBanner}
+        />
       )}
 
       {section === 'license' && (

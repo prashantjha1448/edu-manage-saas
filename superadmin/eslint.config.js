@@ -16,6 +16,7 @@ export default [
         URLSearchParams: 'readonly',
         Blob: 'readonly',
         URL: 'readonly',
+        FormData: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
         console: 'readonly',

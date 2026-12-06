@@ -44,10 +44,19 @@ import {
   computeNormalizedMrrPaise,
   escapeLikePattern,
 } from '../src/modules/platform/platform.repository.js';
+import { computeVerificationReadiness } from '../src/modules/platform/platform.onboarding.repository.js';
 import {
+  completeApplicationSchema,
+  createApplicationSchema,
   globalSearchQuerySchema,
+  registerPrivateDocumentSchema,
   updatePlatformSchoolSchema,
 } from '../src/modules/platform/platform.schema.js';
+import {
+  assertAllowedPrivateDocument,
+  createShortLivedPrivateDocumentUrl,
+  verifyLocalPrivateDocumentToken,
+} from '../src/utils/cloudinary.js';
 import {
   signAccessToken,
   signPlatformAccessToken,
@@ -443,6 +452,32 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
 
     const unauthSchoolTickets = await fetch(`${baseUrl}/api/v1/schools/1/admin/support-tickets`);
     assert.equal(unauthSchoolTickets.status, 401);
+
+    // Phase 2 HTTP isolation on application verification & private document endpoints
+    const schoolOnCreateApp = await fetch(`${baseUrl}/api/v1/platform/applications`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${schoolTokOnPlatform}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ schoolName: 'Blocked School' }),
+    });
+    assert.equal(schoolOnCreateApp.status, 401);
+
+    const schoolOnSignedUrl = await fetch(`${baseUrl}/api/v1/platform/documents/1/signed-url`, {
+      headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
+    });
+    assert.equal(schoolOnSignedUrl.status, 401);
+
+    const schoolOnComplete = await fetch(`${baseUrl}/api/v1/platform/applications/1/complete`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${schoolTokOnPlatform}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ adminName: 'A', adminEmail: 'a@b.com' }),
+    });
+    assert.equal(schoolOnComplete.status, 401);
   });
 
   it('handles analytics, school details, account managers, UPI/card/cash billing, and support tickets', async () => {
@@ -790,6 +825,54 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
            VALUES ($1, NULL, 'school', $1, 'platform.school_profile_updated', '{"reason":"Live tx check"}'::jsonb)`,
           [schoolId]
         );
+
+        // Phase 2 live constraint verification on 032 inside same rolled-back transaction
+        const sql032 = fs.readFileSync(
+          new URL('../src/sql/032_school_verification_documents_audit.sql', import.meta.url),
+          'utf8'
+        );
+        await client.query(sql032);
+
+        const appRow = await client.query(
+          `INSERT INTO school_inquiries (
+             reference_code, school_name, school_code, udise_code, board, city, state, pin_code,
+             contact_name, contact_email, contact_phone, registration_type, registration_name, registration_number,
+             verification_status, document_status
+           )
+           VALUES (
+             'INQ-TMP-032', 'Phase2 Test Academy', 'P2-ACAD', '10280100999', 'CBSE', 'Patna', 'Bihar', '800001',
+             'Dr. Verma', 'verma@p2.example', '9876543210', 'trust', 'P2 Trust', 'TR-998',
+             'verifying', 'submitted'
+           )
+           RETURNING id`
+        );
+        const appId = appRow.rows[0].id;
+
+        await client.query(
+          `INSERT INTO school_verification_checks (inquiry_id, check_type, status, reviewer_id, notes)
+           VALUES ($1, 'udise', 'verified', $2, 'Matched UDISE+')`,
+          [appId, paId]
+        );
+
+        await client.query('SAVEPOINT sp_invalid_doc');
+        await assert.rejects(() =>
+          client.query(
+            `INSERT INTO school_documents (
+               inquiry_id, document_type, storage_provider, storage_key, original_filename, mime_type, file_size_bytes
+             )
+             VALUES ($1, 'aadhaar_card', 'local_private', 'k', 'aadhaar.pdf', 'application/pdf', 1024)`,
+            [appId]
+          )
+        );
+        await client.query('ROLLBACK TO SAVEPOINT sp_invalid_doc');
+
+        await client.query(
+          `INSERT INTO platform_audit_logs (
+             actor_platform_admin_id, inquiry_id, entity_type, entity_id, action, reason
+           )
+           VALUES ($1, $2, 'school_application', $2, 'platform.application_created', 'Rolled-back 032 test')`,
+          [paId, appId]
+        );
       } finally {
         await client.query('ROLLBACK');
         client.release();
@@ -797,4 +880,130 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       }
     }
   );
+
+  it('enforces Phase 2 private documents, anti-Aadhaar policy, signed URLs, and verification gates', () => {
+    // 1. Reject Aadhaar / personal ID & unsigned public URLs
+    assert.throws(
+      () => assertAllowedPrivateDocument({ documentType: 'aadhaar_card', originalFilename: 'doc.pdf' }),
+      { statusCode: 400 }
+    );
+    assert.throws(
+      () => assertAllowedPrivateDocument({ documentType: 'registration_cert', originalFilename: 'director_aadhaar.pdf' }),
+      { statusCode: 400 }
+    );
+    assert.throws(() =>
+      registerPrivateDocumentSchema.parse({
+        inquiryId: 1,
+        documentType: 'registration_cert',
+        storageKey: 'https://res.cloudinary.com/demo/public.pdf',
+        originalFilename: 'cert.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 1024,
+      })
+    );
+
+    // 2. Short-lived HMAC signed URL generation + tamper/expiry rejection
+    const signed = createShortLivedPrivateDocumentUrl({
+      documentId: 77,
+      storageProvider: 'local_private',
+      storageKey: 'application-1/registration_cert-abc.pdf',
+      ttlSeconds: 120,
+    });
+    assert.match(signed.url, /\/api\/v1\/platform\/documents\/77\/file\?exp=\d+&sig=[a-f0-9]+/);
+    const urlObj = new URL(`http://localhost${signed.url}`);
+    const exp = urlObj.searchParams.get('exp');
+    const sig = urlObj.searchParams.get('sig');
+    assert.equal(
+      verifyLocalPrivateDocumentToken({
+        documentId: 77,
+        storageKey: 'application-1/registration_cert-abc.pdf',
+        expiresAtUnix: exp,
+        signature: sig,
+      }),
+      true
+    );
+    assert.equal(
+      verifyLocalPrivateDocumentToken({
+        documentId: 78,
+        storageKey: 'application-1/registration_cert-abc.pdf',
+        expiresAtUnix: exp,
+        signature: sig,
+      }),
+      false
+    );
+    assert.equal(
+      verifyLocalPrivateDocumentToken({
+        documentId: 77,
+        storageKey: 'application-1/registration_cert-abc.pdf',
+        expiresAtUnix: exp,
+        signature: sig,
+        nowUnix: Number(exp) + 10,
+      }),
+      false
+    );
+
+    // 3. Step 1 & Step 3 Zod schemas validate legal info and omit any password field
+    const appPayload = createApplicationSchema.parse({
+      schoolName: 'Nalanda Public Academy',
+      schoolCode: 'nalanda-01',
+      board: 'CBSE',
+      addressLine: 'Boring Road, Patna',
+      city: 'Patna',
+      state: 'Bihar',
+      pinCode: '800001',
+      contactPhone: '9876543210',
+      contactEmail: 'office@nalanda.example',
+      registrationType: 'trust',
+      registrationName: 'Nalanda Education Trust',
+      registrationNumber: 'REG-2026-88',
+      studentCountEstimate: 600,
+      estimatedTeachers: 35,
+    });
+    assert.equal(appPayload.schoolCode, 'NALANDA-01');
+
+    const step3Payload = completeApplicationSchema.parse({
+      planCode: 'starter',
+      adminName: 'Dr. Meera Sinha',
+      adminEmail: 'meera@nalanda.example',
+      adminDesignation: 'Principal',
+    });
+    assert.equal(step3Payload.adminPassword, undefined);
+
+    // 4. Mandatory verification gate blocks approval until checks & private docs are complete
+    const blocked = computeVerificationReadiness({
+      inquiry: { udise_code: '102801001', affiliation_number: 'AFF-1' },
+      checks: [
+        { check_type: 'udise', status: 'verified' },
+        { check_type: 'board_affiliation', status: 'pending' },
+        { check_type: 'phone_callback', status: 'verified' },
+        { check_type: 'email_verification', status: 'verified' },
+        { check_type: 'authorization_letter', status: 'verified' },
+        { check_type: 'agreement', status: 'pending' },
+      ],
+      documents: [{ document_type: 'registration_cert', review_status: 'approved' }],
+    });
+    assert.equal(blocked.canApproveVerified, false);
+    assert.equal(blocked.canSignAgreement, false);
+    assert.ok(blocked.missingForVerified.length >= 2);
+
+    const ready = computeVerificationReadiness({
+      inquiry: { udise_code: '102801001', affiliation_number: 'AFF-1' },
+      checks: [
+        { check_type: 'udise', status: 'verified' },
+        { check_type: 'board_affiliation', status: 'verified' },
+        { check_type: 'phone_callback', status: 'verified' },
+        { check_type: 'email_verification', status: 'verified' },
+        { check_type: 'authorization_letter', status: 'verified' },
+        { check_type: 'agreement', status: 'verified' },
+      ],
+      documents: [
+        { document_type: 'registration_cert', review_status: 'approved' },
+        { document_type: 'affiliation_cert', review_status: 'approved' },
+        { document_type: 'authorization_letter', review_status: 'approved' },
+        { document_type: 'agreement', review_status: 'approved' },
+      ],
+    });
+    assert.equal(ready.canApproveVerified, true);
+    assert.equal(ready.canSignAgreement, true);
+  });
 });

@@ -68,6 +68,8 @@ export const platformApi = createApi({
     'SchoolDetails',
     'SchoolAuditLogs',
     'Leads',
+    'ApplicationDetails',
+    'PlatformAdmins',
     'Purchases',
     'Tickets',
     'Usage',
@@ -291,10 +293,100 @@ export const platformApi = createApi({
     }),
 
     getLeads: builder.query({
-      query: (status = '') =>
-        status ? `/platform/inquiries?status=${encodeURIComponent(status)}` : '/platform/inquiries',
+      query: (arg = '') => {
+        const opts = typeof arg === 'string' ? { status: arg } : arg || {};
+        const params = new URLSearchParams();
+        if (opts.status) params.set('status', opts.status);
+        if (opts.verificationStatus) params.set('verificationStatus', opts.verificationStatus);
+        if (opts.search) params.set('search', opts.search);
+        const qs = params.toString();
+        return qs ? `/platform/inquiries?${qs}` : '/platform/inquiries';
+      },
       transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
       providesTags: ['Leads'],
+    }),
+
+    getPlatformAdmins: builder.query({
+      query: () => '/platform/admins',
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['PlatformAdmins'],
+    }),
+
+    createApplication: builder.mutation({
+      query: (body) => ({ url: '/platform/applications', method: 'POST', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Leads', 'Analytics'],
+    }),
+
+    getApplicationDetails: builder.query({
+      query: (inquiryId) => `/platform/applications/${inquiryId}`,
+      transformResponse: (res) => res?.data,
+      providesTags: ['ApplicationDetails'],
+    }),
+
+    updateApplication: builder.mutation({
+      query: ({ inquiryId, ...body }) => ({
+        url: `/platform/applications/${inquiryId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['ApplicationDetails', 'Leads'],
+    }),
+
+    updateVerificationCheck: builder.mutation({
+      query: ({ inquiryId, checkType, ...body }) => ({
+        url: `/platform/applications/${inquiryId}/verification-checks/${checkType}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['ApplicationDetails', 'Leads'],
+    }),
+
+    updateSchoolVerificationCheck: builder.mutation({
+      query: ({ schoolId, checkType, ...body }) => ({
+        url: `/platform/schools/${schoolId}/verification-checks/${checkType}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['SchoolDetails', 'SchoolAuditLogs', 'ApplicationDetails'],
+    }),
+
+    transitionVerificationStatus: builder.mutation({
+      query: ({ inquiryId, ...body }) => ({
+        url: `/platform/applications/${inquiryId}/verification-status`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['ApplicationDetails', 'Leads', 'Analytics'],
+    }),
+
+    reviewPrivateDocument: builder.mutation({
+      query: ({ documentId, ...body }) => ({
+        url: `/platform/documents/${documentId}/review`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['ApplicationDetails', 'SchoolDetails', 'SchoolAuditLogs', 'Leads'],
+    }),
+
+    getDocumentSignedUrl: builder.query({
+      query: (documentId) => `/platform/documents/${documentId}/signed-url`,
+      transformResponse: (res) => res?.data,
+    }),
+
+    completeApplication: builder.mutation({
+      query: ({ inquiryId, ...body }) => ({
+        url: `/platform/applications/${inquiryId}/complete`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['ApplicationDetails', 'Leads', 'Schools', 'Analytics'],
     }),
 
     updateLeadStatus: builder.mutation({
@@ -393,6 +485,16 @@ export const {
   useCreateTicketMutation,
   useUpdateTicketMutation,
   useGetLeadsQuery,
+  useGetPlatformAdminsQuery,
+  useCreateApplicationMutation,
+  useGetApplicationDetailsQuery,
+  useUpdateApplicationMutation,
+  useUpdateVerificationCheckMutation,
+  useUpdateSchoolVerificationCheckMutation,
+  useTransitionVerificationStatusMutation,
+  useReviewPrivateDocumentMutation,
+  useLazyGetDocumentSignedUrlQuery,
+  useCompleteApplicationMutation,
   useUpdateLeadStatusMutation,
   useProvisionLeadMutation,
   useGetSchoolUsageQuery,
@@ -401,3 +503,93 @@ export const {
   useLazyGetSupportViewQuery,
   useGetSupportLogsQuery,
 } = platformApi;
+
+export async function uploadPrivateDocumentWithAuth({
+  accessToken,
+  inquiryId,
+  schoolId,
+  documentType,
+  file,
+}) {
+  const sigRes = await fetch(`${API_BASE}/platform/documents/upload-signature`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: JSON.stringify({
+      ...(inquiryId ? { inquiryId: Number(inquiryId) } : {}),
+      ...(schoolId ? { schoolId: Number(schoolId) } : {}),
+      documentType,
+    }),
+  });
+  const sigJson = await sigRes.json().catch(() => ({}));
+  if (!sigRes.ok) {
+    throw new Error(sigJson?.message || 'Failed to initialize private upload');
+  }
+  const sigData = sigJson.data;
+
+  if (sigData.mode === 'cloudinary_private') {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('api_key', sigData.apiKey);
+    fd.append('timestamp', String(sigData.timestamp));
+    fd.append('folder', sigData.folder);
+    fd.append('type', sigData.type || 'authenticated');
+    fd.append('signature', sigData.signature);
+
+    const cloudRes = await fetch(sigData.uploadUrl, { method: 'POST', body: fd });
+    const cloudJson = await cloudRes.json().catch(() => ({}));
+    if (!cloudRes.ok || !cloudJson.public_id) {
+      throw new Error(cloudJson?.error?.message || 'Cloud private upload failed');
+    }
+
+    const regRes = await fetch(`${API_BASE}/platform/documents/register`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({
+        ...(inquiryId ? { inquiryId: Number(inquiryId) } : {}),
+        ...(schoolId ? { schoolId: Number(schoolId) } : {}),
+        documentType,
+        storageKey: cloudJson.public_id,
+        resourceType: cloudJson.resource_type || 'raw',
+        originalFilename: file.name,
+        mimeType: file.type || 'application/pdf',
+        fileSizeBytes: cloudJson.bytes || file.size,
+      }),
+    });
+    const regJson = await regRes.json().catch(() => ({}));
+    if (!regRes.ok) {
+      throw new Error(regJson?.message || 'Failed to register private document');
+    }
+    return regJson.data;
+  }
+
+  const qs = new URLSearchParams({
+    ...(inquiryId ? { inquiryId: String(inquiryId) } : {}),
+    ...(schoolId ? { schoolId: String(schoolId) } : {}),
+    documentType,
+    filename: file.name,
+  }).toString();
+
+  const uploadRes = await fetch(`${API_BASE}/platform/documents/upload?${qs}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': file.type || 'application/pdf',
+      'X-Document-Filename': encodeURIComponent(file.name),
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: file,
+  });
+  const uploadJson = await uploadRes.json().catch(() => ({}));
+  if (!uploadRes.ok) {
+    throw new Error(uploadJson?.message || 'Private document upload failed');
+  }
+  return uploadJson.data;
+}

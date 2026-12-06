@@ -1,6 +1,10 @@
 import { pool } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
+import {
+  insertPlatformAuditLogTx,
+  seedVerificationChecksTx,
+} from './platform.onboarding.repository.js';
 
 export const findPlatformAdminByEmail = async (email, db = pool) => {
   const { rows } = await db.query(
@@ -148,17 +152,43 @@ export const createSchoolInquiry = async ({
   return rows[0];
 };
 
-export const findSchoolInquiries = async ({ status = null } = {}) => {
+export const findSchoolInquiries = async ({
+  status = null,
+  verificationStatus = null,
+  search = null,
+} = {}) => {
+  const clauses = [];
   const params = [];
-  const where = status ? ((params.push(status), `WHERE si.status = $1`)) : '';
+  if (status) {
+    params.push(status);
+    clauses.push(`si.status = $${params.length}`);
+  }
+  if (verificationStatus) {
+    params.push(verificationStatus);
+    clauses.push(`si.verification_status = $${params.length}`);
+  }
+  if (search && String(search).trim()) {
+    const pattern = `%${escapeLikePattern(String(search).trim())}%`;
+    params.push(pattern);
+    clauses.push(
+      `(si.school_name ILIKE $${params.length} ESCAPE '\\' OR si.reference_code ILIKE $${params.length} ESCAPE '\\' OR COALESCE(si.udise_code, '') ILIKE $${params.length} ESCAPE '\\' OR COALESCE(si.school_code, '') ILIKE $${params.length} ESCAPE '\\')`
+    );
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const { rows } = await pool.query(
-    `SELECT si.*, s.code AS provisioned_school_code, ss.slug AS provisioned_slug
+    `SELECT si.*, s.code AS provisioned_school_code, ss.slug AS provisioned_slug,
+            rpa.name AS assigned_reviewer_name,
+            (SELECT COUNT(*)::int FROM school_verification_checks svc WHERE svc.inquiry_id = si.id AND svc.status IN ('verified', 'not_applicable')) AS checks_passed_count,
+            (SELECT COUNT(*)::int FROM school_verification_checks svc WHERE svc.inquiry_id = si.id) AS checks_total_count,
+            (SELECT COUNT(*)::int FROM school_documents sd WHERE sd.inquiry_id = si.id AND sd.review_status = 'approved') AS docs_approved_count,
+            (SELECT COUNT(*)::int FROM school_documents sd WHERE sd.inquiry_id = si.id) AS docs_total_count
      FROM school_inquiries si
      LEFT JOIN schools s ON s.id = si.provisioned_school_id
      LEFT JOIN school_sites ss ON ss.school_id = si.provisioned_school_id
+     LEFT JOIN platform_admins rpa ON rpa.id = si.assigned_reviewer_id
      ${where}
-     ORDER BY si.created_at DESC
-     LIMIT 100`,
+     ORDER BY si.updated_at DESC, si.created_at DESC
+     LIMIT 150`,
     params
   );
   return rows;
@@ -1006,6 +1036,28 @@ export const updatePlatformSchoolProfileTx = async ({
   board,
   city,
   state,
+  udiseCode,
+  affiliationNumber,
+  addressLine,
+  pinCode,
+  registrationType,
+  registrationName,
+  registrationNumber,
+  panNumber,
+  gstin,
+  websiteUrl,
+  estimatedStudents,
+  estimatedTeachers,
+  secondaryContactName,
+  secondaryContactEmail,
+  secondaryContactPhone,
+  authorizedPersonName,
+  authorizedPersonDesignation,
+  authorizedPersonPhone,
+  authorizedPersonEmail,
+  billingContactName,
+  billingContactEmail,
+  billingContactPhone,
   reason,
   platformAdminId,
   ipAddress = null,
@@ -1014,8 +1066,10 @@ export const updatePlatformSchoolProfileTx = async ({
   try {
     await client.query('BEGIN');
     const prevRes = await client.query(
-      `SELECT s.id, s.name, s.code, s.email, s.phone,
-              ss.slug, ss.custom_domain, ss.board, ss.city, ss.state
+      `SELECT s.*,
+              ss.slug, ss.custom_domain, ss.board,
+              COALESCE(s.city, ss.city) AS city,
+              COALESCE(s.state, ss.state) AS state
        FROM schools s
        LEFT JOIN school_sites ss ON ss.school_id = s.id
        WHERE s.id = $1
@@ -1027,14 +1081,48 @@ export const updatePlatformSchoolProfileTx = async ({
       throw new ApiError(404, 'School not found');
     }
 
+    const schoolFieldMap = {
+      name,
+      email,
+      phone,
+      udise_code: udiseCode,
+      affiliation_number: affiliationNumber,
+      address_line: addressLine,
+      city,
+      state,
+      pin_code: pinCode,
+      registration_type: registrationType,
+      registration_name: registrationName,
+      registration_number: registrationNumber,
+      pan_number: panNumber,
+      gstin,
+      website_url: websiteUrl,
+      estimated_students: estimatedStudents,
+      estimated_teachers: estimatedTeachers,
+      secondary_contact_name: secondaryContactName,
+      secondary_contact_email: secondaryContactEmail,
+      secondary_contact_phone: secondaryContactPhone,
+      authorized_person_name: authorizedPersonName,
+      authorized_person_designation: authorizedPersonDesignation,
+      authorized_person_phone: authorizedPersonPhone,
+      authorized_person_email: authorizedPersonEmail,
+      billing_contact_name: billingContactName,
+      billing_contact_email: billingContactEmail,
+      billing_contact_phone: billingContactPhone,
+    };
+
+    const setClauses = ['updated_at = NOW()'];
+    const schoolParams = [schoolId];
+    for (const [col, val] of Object.entries(schoolFieldMap)) {
+      if (val !== undefined) {
+        schoolParams.push(val);
+        setClauses.push(`${col} = $${schoolParams.length}`);
+      }
+    }
+
     const updatedSchoolRes = await client.query(
-      `UPDATE schools
-       SET name = COALESCE($2, name),
-           email = CASE WHEN $3 THEN $4 ELSE email END,
-           phone = CASE WHEN $5 THEN $6 ELSE phone END
-       WHERE id = $1
-       RETURNING id, name, code, email, phone`,
-      [schoolId, name ?? null, email !== undefined, email ?? null, phone !== undefined, phone ?? null]
+      `UPDATE schools SET ${setClauses.join(', ')} WHERE id = $1 RETURNING *`,
+      schoolParams
     );
 
     const updatedSiteRes = await client.query(
@@ -1081,6 +1169,18 @@ export const updatePlatformSchoolProfileTx = async ({
       client
     );
 
+    await insertPlatformAuditLogTx(client, {
+      actorPlatformAdminId: platformAdminId,
+      schoolId: Number(schoolId),
+      entityType: 'school',
+      entityId: Number(schoolId),
+      action: 'platform.school_profile_updated',
+      reason,
+      beforeState,
+      afterState,
+      ipAddress,
+    });
+
     await client.query('COMMIT');
     return afterState;
   } catch (err) {
@@ -1099,6 +1199,19 @@ export const findSchoolAuditAndActivityLogs = async (schoolId) => {
 
   const { rows } = await pool.query(
     `SELECT * FROM (
+       SELECT 'platform-audit-' || pal.id::text AS id,
+              'platform_audit' AS source,
+              pal.action,
+              COALESCE(pa.name || ' (' || pa.email || ')', 'Platform System') AS actor_name,
+              pal.reason,
+              pal.before_state,
+              pal.after_state,
+              pal.ip_address,
+              pal.created_at
+       FROM platform_audit_logs pal
+       LEFT JOIN platform_admins pa ON pa.id = pal.actor_platform_admin_id
+       WHERE pal.school_id = $1
+       UNION ALL
        SELECT 'audit-' || al.id::text AS id,
               'audit' AS source,
               al.action,
@@ -1126,7 +1239,7 @@ export const findSchoolAuditAndActivityLogs = async (schoolId) => {
        WHERE sal.school_id = $1
      ) timeline
      ORDER BY created_at DESC
-     LIMIT 100`,
+     LIMIT 120`,
     [schoolId]
   );
 
@@ -1152,6 +1265,8 @@ export const exportSchoolDataBundle = async (schoolId) => {
     exportedAt: new Date().toISOString(),
     school: details.school,
     admins: sanitizedAdmins,
+    verificationChecks: details.verificationChecks || [],
+    documents: details.documents || [],
     usageSummary: details.usage,
     usageSnapshots: details.snapshots,
     billingHistory: details.purchases,
@@ -1414,16 +1529,29 @@ export const updateSupportTicket = async ({
 
 export const findSchoolFullDetails = async (schoolId) => {
   const sch = await pool.query(
-    `SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at,
+    `SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at, s.updated_at,
+            s.udise_code, s.affiliation_number, s.address_line, s.pin_code,
+            s.registration_type, s.registration_name, s.registration_number,
+            s.pan_number, s.gstin, s.website_url,
+            s.estimated_students, s.estimated_teachers,
+            s.secondary_contact_name, s.secondary_contact_email, s.secondary_contact_phone,
+            s.authorized_person_name, s.authorized_person_designation,
+            s.authorized_person_phone, s.authorized_person_email,
+            s.billing_contact_name, s.billing_contact_email, s.billing_contact_phone,
+            s.verification_status, s.rejection_reason, s.verified_by, s.verified_at,
+            vpa.name AS verified_by_name,
             s.account_manager_admin_id, s.account_manager_name,
             s.account_manager_email, s.account_manager_phone,
-            ss.slug, ss.custom_domain, ss.board, ss.city, ss.state,
+            ss.slug, ss.custom_domain, ss.board,
+            COALESCE(s.city, ss.city) AS city,
+            COALESCE(s.state, ss.state) AS state,
             sl.id AS license_id, sl.status AS license_status, sl.starts_at AS license_starts_at,
             sl.ends_at AS license_ends_at, sl.grace_ends_at,
             sl.next_due_at, sl.next_due_amount_paise, sl.preferred_payment_mode,
             sl.max_students, sl.max_storage_mb, sl.feature_flags, sl.status_reason,
             p.code AS plan_code, p.name AS plan_name, p.features AS plan_features
      FROM schools s
+     LEFT JOIN platform_admins vpa ON vpa.id = s.verified_by
      LEFT JOIN school_sites ss ON ss.school_id = s.id
      LEFT JOIN school_licenses sl ON sl.school_id = s.id
      LEFT JOIN plans p ON p.id = sl.plan_id
@@ -1435,7 +1563,26 @@ export const findSchoolFullDetails = async (schoolId) => {
     throw new ApiError(404, 'School not found');
   }
 
-  const [adminsRes, countsRes, purchases, tickets, recentErrors, snapshotsRes] =
+  // Ensure canonical 6 verification check rows exist for every school
+  const existingChecks = await pool.query(
+    `SELECT id FROM school_verification_checks WHERE school_id = $1 LIMIT 1`,
+    [schoolId]
+  );
+  if (existingChecks.rows.length === 0) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await seedVerificationChecksTx(client, { schoolId });
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  const [adminsRes, countsRes, purchases, tickets, recentErrors, snapshotsRes, checksRes, docsRes] =
     await Promise.all([
       pool.query(
         `SELECT u.id, u.name, u.email, u.phone, u.is_active, usr.created_at AS assigned_at
@@ -1466,11 +1613,33 @@ export const findSchoolFullDetails = async (schoolId) => {
          LIMIT 30`,
         [schoolId]
       ),
+      pool.query(
+        `SELECT svc.*, pa.name AS reviewer_name
+         FROM school_verification_checks svc
+         LEFT JOIN platform_admins pa ON pa.id = svc.reviewer_id
+         WHERE svc.school_id = $1
+         ORDER BY svc.id ASC`,
+        [schoolId]
+      ),
+      pool.query(
+        `SELECT sd.id, sd.inquiry_id, sd.school_id, sd.document_type, sd.storage_provider,
+                sd.resource_type, sd.original_filename, sd.mime_type, sd.file_size_bytes,
+                sd.review_status, sd.review_notes, sd.reviewed_at, sd.created_at,
+                upa.name AS uploaded_by_name, rpa.name AS reviewed_by_name
+         FROM school_documents sd
+         LEFT JOIN platform_admins upa ON upa.id = sd.uploaded_by_admin_id
+         LEFT JOIN platform_admins rpa ON rpa.id = sd.reviewed_by_admin_id
+         WHERE sd.school_id = $1
+         ORDER BY sd.created_at DESC, sd.id DESC`,
+        [schoolId]
+      ),
     ]);
 
   return {
     school: sch.rows[0],
     admins: adminsRes.rows,
+    verificationChecks: checksRes.rows,
+    documents: docsRes.rows,
     usage: countsRes.rows[0],
     snapshots: snapshotsRes.rows,
     purchases,

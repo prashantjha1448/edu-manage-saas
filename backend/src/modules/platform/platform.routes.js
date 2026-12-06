@@ -1,16 +1,20 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { authenticatePlatformAdmin } from '../../middlewares/platformAuth.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   createInquiry,
   getAnalyticsOverview,
+  getApplicationDetails,
   getAuditedSupportView,
+  getDocumentSignedUrl,
   getErrorEvents,
   getGlobalSearch,
   getInquiries,
   getNotificationsFeed,
   getPlans,
+  getPlatformAdmins,
   getPlatformSchools,
+  getPrivateDocumentFile,
   getPurchases,
   getSchoolAuditLogs,
   getSchoolDetails,
@@ -19,17 +23,27 @@ import {
   getSupportAccessLogs,
   getTickets,
   getUsage,
+  patchApplication,
+  patchApplicationVerificationCheck,
+  patchApplicationVerificationStatus,
   patchInquiryStatus,
   patchLicenseStatus,
+  patchReviewPrivateDocument,
   patchSchoolAccountManager,
   patchSchoolProfile,
+  patchSchoolVerificationCheck,
   patchTicket,
   platformLogin,
   platformLogout,
   platformMe,
   platformRefresh,
   platformVerify2fa,
+  postApplication,
+  postApplicationComplete,
   postPlatformSchool,
+  postPrivateDocumentSignature,
+  postPrivateDocumentUpload,
+  postRegisterPrivateDocument,
   postSchoolAdmin,
   postSchoolPurchase,
   postTicket,
@@ -70,10 +84,14 @@ router.post('/auth/verify-2fa', platformAuthLimiter, platformVerify2fa);
 router.post('/auth/refresh', platformRefresh);
 router.post('/auth/logout', platformLogout);
 
+// Short-lived HMAC-signed private document streaming endpoint (never exposes public URLs)
+router.get('/documents/:documentId/file', getPrivateDocumentFile);
+
 // Protected Platform Owner endpoints (never accepts school user tokens)
 router.use(authenticatePlatformAdmin);
 
 router.get('/auth/me', platformMe);
+router.get('/admins', getPlatformAdmins);
 router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/search', platformSearchLimiter, getGlobalSearch);
 router.get('/notifications', getNotificationsFeed);
@@ -83,10 +101,40 @@ router.get('/inquiries', getInquiries);
 router.patch('/inquiries/:inquiryId/status', patchInquiryStatus);
 router.post('/inquiries/:inquiryId/provision', provisionInquiry);
 
+router.post('/applications', postApplication);
+router.get('/applications/:inquiryId', getApplicationDetails);
+router.patch('/applications/:inquiryId', patchApplication);
+router.patch(
+  '/applications/:inquiryId/verification-checks/:checkType',
+  patchApplicationVerificationCheck
+);
+router.patch(
+  '/applications/:inquiryId/verification-status',
+  patchApplicationVerificationStatus
+);
+router.post('/applications/:inquiryId/complete', postApplicationComplete);
+
+router.post('/documents/upload-signature', postPrivateDocumentSignature);
+router.post(
+  '/documents/upload',
+  express.raw({
+    type: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'],
+    limit: '6mb',
+  }),
+  postPrivateDocumentUpload
+);
+router.post('/documents/register', postRegisterPrivateDocument);
+router.patch('/documents/:documentId/review', patchReviewPrivateDocument);
+router.get('/documents/:documentId/signed-url', getDocumentSignedUrl);
+
 router.get('/schools', getPlatformSchools);
 router.post('/schools', postPlatformSchool);
 router.get('/schools/:schoolId/details', getSchoolDetails);
 router.patch('/schools/:schoolId', patchSchoolProfile);
+router.patch(
+  '/schools/:schoolId/verification-checks/:checkType',
+  patchSchoolVerificationCheck
+);
 router.patch('/schools/:schoolId/account-manager', patchSchoolAccountManager);
 router.get('/schools/:schoolId/audit-logs', getSchoolAuditLogs);
 router.get('/schools/:schoolId/export', getSchoolExport);

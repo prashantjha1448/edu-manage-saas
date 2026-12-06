@@ -2,6 +2,14 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { ApiError } from '../../utils/ApiError.js';
 import { cacheKeys, invalidateCache } from '../../utils/cache.js';
+import {
+  assertAllowedPrivateDocument,
+  createPrivateDocumentUploadSignature,
+  createShortLivedPrivateDocumentUrl,
+  resolveLocalPrivateDocumentPath,
+  saveLocalPrivateDocumentBuffer,
+  verifyLocalPrivateDocumentToken,
+} from '../../utils/cloudinary.js';
 import { normalizeEmail, normalizePhone } from '../../utils/identifier.js';
 import {
   signPlatformAccessToken,
@@ -55,6 +63,18 @@ import {
   updateSupportTicket,
   upsertSchoolLicense,
 } from './platform.repository.js';
+import {
+  completeVerifiedApplicationStep3Tx,
+  createOnboardingApplicationTx,
+  createPrivateDocumentRecordTx,
+  findActivePlatformAdminsList,
+  findOnboardingApplicationDetails,
+  findPrivateDocumentWithKeyById,
+  reviewPrivateDocumentTx,
+  transitionApplicationVerificationStatusTx,
+  updateOnboardingApplicationTx,
+  updateVerificationCheckTx,
+} from './platform.onboarding.repository.js';
 
 const BCRYPT_ROUNDS = 10;
 const PLATFORM_REFRESH_TTL_MS = 12 * 60 * 60 * 1000;
@@ -100,6 +120,17 @@ const defaultDeps = {
   updatePlatformSchoolProfileTx,
   updateSchoolAccountManager,
   updateSupportTicket,
+  upsertSchoolLicense,
+  findActivePlatformAdminsList,
+  createOnboardingApplicationTx,
+  findOnboardingApplicationDetails,
+  updateOnboardingApplicationTx,
+  updateVerificationCheckTx,
+  transitionApplicationVerificationStatusTx,
+  createPrivateDocumentRecordTx,
+  findPrivateDocumentWithKeyById,
+  reviewPrivateDocumentTx,
+  completeVerifiedApplicationStep3Tx,
   invalidateCache,
   loginLockout,
 };
@@ -290,8 +321,8 @@ export const submitSchoolInquiry = async (params, deps = defaultDeps) => {
   });
 };
 
-export const listSchoolInquiries = async ({ status }, deps = defaultDeps) =>
-  deps.findSchoolInquiries({ status });
+export const listSchoolInquiries = async (filters, deps = defaultDeps) =>
+  deps.findSchoolInquiries(filters);
 
 export const markInquiryStatus = async (params, deps = defaultDeps) =>
   deps.updateSchoolInquiryStatus(params);
@@ -504,3 +535,198 @@ export const searchPlatform = async (params, deps = defaultDeps) =>
 
 export const listPlatformNotifications = async (deps = defaultDeps) =>
   deps.findPlatformNotifications();
+
+export const listPlatformAdmins = async (deps = defaultDeps) =>
+  deps.findActivePlatformAdminsList();
+
+const autoSlug = (schoolCodeOrName) =>
+  String(schoolCodeOrName || 'school')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || `school-${Date.now()}`;
+
+export const createOnboardingApplication = async (params, deps = defaultDeps) =>
+  deps.createOnboardingApplicationTx({
+    ...params,
+    referenceCode: generateInquiryReference(),
+    slug: params.slug ? params.slug.toLowerCase() : autoSlug(params.schoolCode || params.schoolName),
+    contactEmail: normalizeEmail(params.contactEmail),
+    contactPhone: normalizePhone(params.contactPhone),
+    secondaryContactEmail: params.secondaryContactEmail
+      ? normalizeEmail(params.secondaryContactEmail)
+      : null,
+    secondaryContactPhone: params.secondaryContactPhone
+      ? normalizePhone(params.secondaryContactPhone)
+      : null,
+  });
+
+export const getOnboardingApplicationDetails = async (inquiryId, deps = defaultDeps) =>
+  deps.findOnboardingApplicationDetails(inquiryId);
+
+export const updateOnboardingApplication = async (
+  { inquiryId, updates, platformAdminId, ipAddress },
+  deps = defaultDeps
+) => {
+  const normalized = { ...updates };
+  if (normalized.contactEmail) normalized.contactEmail = normalizeEmail(normalized.contactEmail);
+  if (normalized.contactPhone) normalized.contactPhone = normalizePhone(normalized.contactPhone);
+  if (normalized.secondaryContactEmail) {
+    normalized.secondaryContactEmail = normalizeEmail(normalized.secondaryContactEmail);
+  }
+  if (normalized.secondaryContactPhone) {
+    normalized.secondaryContactPhone = normalizePhone(normalized.secondaryContactPhone);
+  }
+  if (normalized.authorizedPersonEmail) {
+    normalized.authorizedPersonEmail = normalizeEmail(normalized.authorizedPersonEmail);
+  }
+  if (normalized.authorizedPersonPhone) {
+    normalized.authorizedPersonPhone = normalizePhone(normalized.authorizedPersonPhone);
+  }
+  if (normalized.billingContactEmail) {
+    normalized.billingContactEmail = normalizeEmail(normalized.billingContactEmail);
+  }
+  if (normalized.billingContactPhone) {
+    normalized.billingContactPhone = normalizePhone(normalized.billingContactPhone);
+  }
+
+  return deps.updateOnboardingApplicationTx({
+    inquiryId,
+    updates: normalized,
+    platformAdminId,
+    ipAddress,
+  });
+};
+
+export const updateVerificationCheck = async (params, deps = defaultDeps) =>
+  deps.updateVerificationCheckTx(params);
+
+export const transitionVerificationStatus = async (params, deps = defaultDeps) =>
+  deps.transitionApplicationVerificationStatusTx(params);
+
+export const createPrivateDocumentSignature = async ({ inquiryId, schoolId, documentType }) => {
+  const scopeType = inquiryId ? 'application' : 'school';
+  const scopeId = inquiryId || schoolId;
+  return createPrivateDocumentUploadSignature({ scopeType, scopeId, documentType });
+};
+
+export const uploadLocalPrivateDocument = async (
+  {
+    inquiryId = null,
+    schoolId = null,
+    documentType,
+    originalFilename,
+    mimeType,
+    buffer,
+    uploadedByAdminId,
+    ipAddress = null,
+  },
+  deps = defaultDeps
+) => {
+  const scopeType = inquiryId ? 'application' : 'school';
+  const scopeId = inquiryId || schoolId;
+  const saved = await saveLocalPrivateDocumentBuffer({
+    scopeType,
+    scopeId,
+    documentType,
+    originalFilename,
+    mimeType,
+    buffer,
+  });
+  return deps.createPrivateDocumentRecordTx({
+    inquiryId,
+    schoolId,
+    documentType,
+    storageProvider: saved.storageProvider,
+    storageKey: saved.storageKey,
+    resourceType: saved.resourceType,
+    originalFilename,
+    mimeType,
+    fileSizeBytes: saved.fileSizeBytes,
+    uploadedByAdminId,
+    ipAddress,
+  });
+};
+
+export const registerPrivateDocument = async (
+  {
+    inquiryId = null,
+    schoolId = null,
+    documentType,
+    storageKey,
+    resourceType,
+    originalFilename,
+    mimeType,
+    fileSizeBytes,
+    uploadedByAdminId,
+    ipAddress = null,
+  },
+  deps = defaultDeps
+) => {
+  assertAllowedPrivateDocument({ documentType, originalFilename });
+  if (/^https?:\/\//i.test(String(storageKey || ''))) {
+    throw new ApiError(400, 'Public document URLs are prohibited; store private asset key only');
+  }
+  return deps.createPrivateDocumentRecordTx({
+    inquiryId,
+    schoolId,
+    documentType,
+    storageProvider: 'cloudinary_private',
+    storageKey,
+    resourceType,
+    originalFilename,
+    mimeType,
+    fileSizeBytes,
+    uploadedByAdminId,
+    ipAddress,
+  });
+};
+
+export const reviewPrivateDocument = async (params, deps = defaultDeps) =>
+  deps.reviewPrivateDocumentTx(params);
+
+export const getPrivateDocumentSignedUrl = async (documentId, deps = defaultDeps) => {
+  const doc = await deps.findPrivateDocumentWithKeyById(documentId);
+  return createShortLivedPrivateDocumentUrl({
+    documentId: doc.id,
+    storageProvider: doc.storage_provider,
+    storageKey: doc.storage_key,
+    resourceType: doc.resource_type,
+  });
+};
+
+export const resolvePrivateDocumentDownload = async (
+  { documentId, exp, sig },
+  deps = defaultDeps
+) => {
+  const doc = await deps.findPrivateDocumentWithKeyById(documentId);
+  if (doc.storage_provider !== 'local_private') {
+    throw new ApiError(400, 'Direct file stream only applies to local private documents');
+  }
+  const valid = verifyLocalPrivateDocumentToken({
+    documentId: doc.id,
+    storageKey: doc.storage_key,
+    expiresAtUnix: exp,
+    signature: sig,
+  });
+  if (!valid) {
+    throw new ApiError(401, 'Signed document URL is invalid or expired');
+  }
+  return {
+    filePath: resolveLocalPrivateDocumentPath(doc.storage_key),
+    mimeType: doc.mime_type,
+    originalFilename: doc.original_filename,
+  };
+};
+
+export const completeVerifiedApplication = async (params, deps = defaultDeps) => {
+  if (params.startsAt && params.endsAt && new Date(params.endsAt) <= new Date(params.startsAt)) {
+    throw new ApiError(400, 'endsAt must be after startsAt');
+  }
+  return deps.completeVerifiedApplicationStep3Tx({
+    ...params,
+    adminEmail: normalizeEmail(params.adminEmail),
+    adminPhone: params.adminPhone ? normalizePhone(params.adminPhone) : null,
+  });
+};

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { ArrowLeft, Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
 import {
   selectPlatformAuth,
   setDetailSchoolId,
@@ -10,7 +10,6 @@ import {
 import {
   formatApiError,
   useCreateSchoolAdminMutation,
-  useCreateSchoolMutation,
   usePatchLicenseStatusMutation,
   useUpdateLicenseMutation,
 } from '../store/platformApi.js';
@@ -19,13 +18,13 @@ import {
   extractFeatureEntries,
   formatDateOnly,
   formatInr,
-  normalizeSlug,
   paymentModeLabel,
   statusTone,
   toIsoOrUndefined,
   toLocalInputValue,
 } from '../utils/formatters.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
+import CreateSchoolWizard from './CreateSchoolWizard.jsx';
 import PaginationControls from './PaginationControls.jsx';
 import SchoolDetailPanel from './SchoolDetailPanel.jsx';
 
@@ -69,35 +68,17 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const dispatch = useDispatch();
   const { detailSchoolId, schoolStatusFilter } = useSelector(selectPlatformAuth);
 
-  const [createSchool, { isLoading: creatingSchool }] = useCreateSchoolMutation();
   const [updateLicense, { isLoading: savingLicense }] = useUpdateLicenseMutation();
   const [patchLicenseStatus, { isLoading: patchingStatus }] = usePatchLicenseStatusMutation();
   const [createSchoolAdmin, { isLoading: addingAdmin }] = useCreateSchoolAdminMutation();
 
-  const busy = creatingSchool || savingLicense || patchingStatus || addingAdmin;
+  const busy = savingLicense || patchingStatus || addingAdmin;
 
   const [banner, setBanner] = useState(null);
   const [createViewOpen, setCreateViewOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [page, setPage] = useState(1);
   const [statusConfirm, setStatusConfirm] = useState(null);
-
-  const [createForm, setCreateForm] = useState({
-    schoolName: '',
-    schoolCode: '',
-    slug: '',
-    board: 'CBSE',
-    city: '',
-    state: '',
-    customDomain: '',
-    adminName: '',
-    adminEmail: '',
-    adminPhone: '',
-    adminPassword: '',
-    planCode: plans[0]?.code || 'starter',
-    startsAt: '',
-    endsAt: '',
-  });
 
   const [editingSchool, setEditingSchool] = useState(null);
   const [licenseForm, setLicenseForm] = useState(null);
@@ -140,40 +121,6 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         ? buildInitialFeatureFlags(plan.features, prev.featureFlags)
         : prev.featureFlags,
     }));
-  }
-
-  async function handleCreateSchool(event) {
-    event.preventDefault();
-    setBanner(null);
-    try {
-      const payload = compactObject({
-        ...createForm,
-        slug: normalizeSlug(createForm.slug || createForm.schoolCode),
-        startsAt: toIsoOrUndefined(createForm.startsAt),
-        endsAt: toIsoOrUndefined(createForm.endsAt),
-      });
-      await createSchool(payload).unwrap();
-      setBanner({ type: 'ok', text: `Created school "${createForm.schoolName}".` });
-      setCreateViewOpen(false);
-      setCreateForm({
-        schoolName: '',
-        schoolCode: '',
-        slug: '',
-        board: 'CBSE',
-        city: '',
-        state: '',
-        customDomain: '',
-        adminName: '',
-        adminEmail: '',
-        adminPhone: '',
-        adminPassword: '',
-        planCode: plans[0]?.code || 'starter',
-        startsAt: '',
-        endsAt: '',
-      });
-    } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err) });
-    }
   }
 
   async function handleSaveLicense(event) {
@@ -295,109 +242,15 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
 
   if (createViewOpen) {
     return (
-      <section aria-label="Create School Dedicated Flow">
-        <div className="sa-card">
-          <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
-            <div className="sa-actions">
-              <button type="button" className="sa-btn" onClick={() => setCreateViewOpen(false)}>
-                <ArrowLeft size={15} aria-hidden="true" />
-                Back to Schools
-              </button>
-              <div>
-                <h1 style={{ margin: 0, fontSize: 20 }}>Register &amp; Provision New School</h1>
-                <p className="sa-muted" style={{ margin: '3px 0 0' }}>
-                  Full 3-step verification documents &amp; 48h passwordless admin invitations arrive in Phases 2 &amp; 4.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {banner && (
-            <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
-              {banner.text}
-            </div>
-          )}
-
-          <form className="sa-form" onSubmit={handleCreateSchool}>
-            <div className="sa-form-row">
-              <div className="sa-field">
-                <label htmlFor="cs-name">School Name</label>
-                <input id="cs-name" required value={createForm.schoolName} onChange={(e) => setCreateForm({ ...createForm, schoolName: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-code">School Code</label>
-                <input id="cs-code" required placeholder="e.g. DPS-PATNA" value={createForm.schoolCode} onChange={(e) => setCreateForm({ ...createForm, schoolCode: e.target.value.toUpperCase() })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-slug">Subdomain Slug</label>
-                <input id="cs-slug" required placeholder="e.g. dps-patna" value={createForm.slug} onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-plan">Subscription Plan</label>
-                <select id="cs-plan" value={createForm.planCode} onChange={(e) => setCreateForm({ ...createForm, planCode: e.target.value })}>
-                  {plans.map((p) => (
-                    <option key={p.code} value={p.code}>{p.name} ({p.default_max_students} students)</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="sa-form-row">
-              <div className="sa-field">
-                <label htmlFor="cs-board">Board</label>
-                <input id="cs-board" value={createForm.board} onChange={(e) => setCreateForm({ ...createForm, board: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-city">City</label>
-                <input id="cs-city" value={createForm.city} onChange={(e) => setCreateForm({ ...createForm, city: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-state">State</label>
-                <input id="cs-state" value={createForm.state} onChange={(e) => setCreateForm({ ...createForm, state: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-domain">Custom Domain (optional)</label>
-                <input id="cs-domain" placeholder="erp.school.edu.in" value={createForm.customDomain} onChange={(e) => setCreateForm({ ...createForm, customDomain: e.target.value })} />
-              </div>
-            </div>
-
-            <div className="sa-form-row">
-              <div className="sa-field">
-                <label htmlFor="cs-admin-name">Initial Admin Name</label>
-                <input id="cs-admin-name" required value={createForm.adminName} onChange={(e) => setCreateForm({ ...createForm, adminName: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-admin-email">Admin Email</label>
-                <input id="cs-admin-email" type="email" value={createForm.adminEmail} onChange={(e) => setCreateForm({ ...createForm, adminEmail: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-admin-phone">Admin Phone</label>
-                <input id="cs-admin-phone" value={createForm.adminPhone} onChange={(e) => setCreateForm({ ...createForm, adminPhone: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-admin-pw">Temporary Admin Password (replaced by invite in Phase 4)</label>
-                <input id="cs-admin-pw" type="password" required minLength={8} value={createForm.adminPassword} onChange={(e) => setCreateForm({ ...createForm, adminPassword: e.target.value })} />
-              </div>
-            </div>
-
-            <div className="sa-form-row">
-              <div className="sa-field">
-                <label htmlFor="cs-starts">License Start (optional)</label>
-                <input id="cs-starts" type="datetime-local" value={createForm.startsAt} onChange={(e) => setCreateForm({ ...createForm, startsAt: e.target.value })} />
-              </div>
-              <div className="sa-field">
-                <label htmlFor="cs-ends">License End (optional)</label>
-                <input id="cs-ends" type="datetime-local" value={createForm.endsAt} onChange={(e) => setCreateForm({ ...createForm, endsAt: e.target.value })} />
-              </div>
-            </div>
-
-            <div className="sa-actions">
-              <button type="submit" className="sa-btn primary" disabled={busy}>Create School</button>
-              <button type="button" className="sa-btn" onClick={() => setCreateViewOpen(false)} disabled={busy}>Cancel</button>
-            </div>
-          </form>
-        </div>
-      </section>
+      <CreateSchoolWizard
+        plans={plans}
+        onClose={() => setCreateViewOpen(false)}
+        onCompleted={(newSchoolId) => {
+          setCreateViewOpen(false);
+          if (onReload) onReload();
+          dispatch(setDetailSchoolId(String(newSchoolId)));
+        }}
+      />
     );
   }
 

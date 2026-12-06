@@ -1,8 +1,16 @@
+import fs from 'fs';
 import {
+  applicationCheckParamSchema,
+  completeApplicationSchema,
+  createApplicationSchema,
   createInquirySchema,
   createPlatformSchoolSchema,
   createSchoolAdminSchema,
   createTicketSchema,
+  documentFileQuerySchema,
+  documentParamSchema,
+  documentUploadQuerySchema,
+  documentUploadSignatureSchema,
   globalSearchQuerySchema,
   inquiryParamSchema,
   listErrorsQuerySchema,
@@ -13,29 +21,41 @@ import {
   platformVerify2faSchema,
   provisionInquirySchema,
   recordPurchaseSchema,
+  registerPrivateDocumentSchema,
+  reviewDocumentSchema,
+  schoolCheckParamSchema,
   schoolParamSchema,
   supportViewQuerySchema,
   ticketParamSchema,
   updateAccountManagerSchema,
+  updateApplicationSchema,
   updateInquiryStatusSchema,
   updateLicenseStatusSchema,
   updatePlatformSchoolSchema,
   updateTicketSchema,
+  updateVerificationCheckSchema,
+  updateVerificationStatusSchema,
   upsertLicenseSchema,
 } from './platform.schema.js';
 import {
   assignOrUpdateSchoolLicense,
   assignSchoolAccountManager,
+  completeVerifiedApplication,
   createAdminForSchool,
+  createOnboardingApplication,
+  createPrivateDocumentSignature,
   createSchoolForPlatform,
   createSupportTicket,
   exportSchoolDataForPlatform,
+  getOnboardingApplicationDetails,
   getPlatformAnalyticsOverview,
+  getPrivateDocumentSignedUrl,
   getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
   getSchoolUsage,
   getSupportSchoolView,
   listPlans,
+  listPlatformAdmins,
   listPlatformErrors,
   listPlatformNotifications,
   listPlatformSchoolsSummary,
@@ -50,11 +70,18 @@ import {
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
   refreshPlatformSession,
+  registerPrivateDocument,
+  resolvePrivateDocumentDownload,
+  reviewPrivateDocument,
   searchPlatform,
   snapshotSchoolUsage,
   submitSchoolInquiry,
+  transitionVerificationStatus,
   updateLicenseStatus,
+  updateOnboardingApplication,
   updateSchoolProfileForPlatform,
+  updateVerificationCheck,
+  uploadLocalPrivateDocument,
   verifyPlatformAdmin2fa,
 } from './platform.service.js';
 
@@ -378,4 +405,160 @@ export const getGlobalSearch = async (req, res) => {
 export const getNotificationsFeed = async (_req, res) => {
   const data = await listPlatformNotifications();
   res.status(200).json({ success: true, data });
+};
+
+export const getPlatformAdmins = async (_req, res) => {
+  const data = await listPlatformAdmins();
+  res.status(200).json({ success: true, data });
+};
+
+export const postApplication = async (req, res) => {
+  const body = createApplicationSchema.parse(req.body);
+  const data = await createOnboardingApplication({
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const getApplicationDetails = async (req, res) => {
+  const { inquiryId } = inquiryParamSchema.parse(req.params);
+  const data = await getOnboardingApplicationDetails(inquiryId);
+  res.status(200).json({ success: true, data });
+};
+
+export const patchApplication = async (req, res) => {
+  const { inquiryId } = inquiryParamSchema.parse(req.params);
+  const updates = updateApplicationSchema.parse(req.body);
+  const data = await updateOnboardingApplication({
+    inquiryId,
+    updates,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const patchApplicationVerificationCheck = async (req, res) => {
+  const { inquiryId, checkType } = applicationCheckParamSchema.parse(req.params);
+  const body = updateVerificationCheckSchema.parse(req.body);
+  const data = await updateVerificationCheck({
+    inquiryId,
+    checkType,
+    ...body,
+    reviewerId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const patchSchoolVerificationCheck = async (req, res) => {
+  const { schoolId, checkType } = schoolCheckParamSchema.parse(req.params);
+  const body = updateVerificationCheckSchema.parse(req.body);
+  const data = await updateVerificationCheck({
+    schoolId,
+    checkType,
+    ...body,
+    reviewerId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const patchApplicationVerificationStatus = async (req, res) => {
+  const { inquiryId } = inquiryParamSchema.parse(req.params);
+  const body = updateVerificationStatusSchema.parse(req.body);
+  const data = await transitionVerificationStatus({
+    inquiryId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postApplicationComplete = async (req, res) => {
+  const { inquiryId } = inquiryParamSchema.parse(req.params);
+  const body = completeApplicationSchema.parse(req.body);
+  const data = await completeVerifiedApplication({
+    inquiryId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const postPrivateDocumentSignature = async (req, res) => {
+  const body = documentUploadSignatureSchema.parse(req.body);
+  const data = await createPrivateDocumentSignature(body);
+  res.status(200).json({ success: true, data });
+};
+
+export const postPrivateDocumentUpload = async (req, res) => {
+  const query = documentUploadQuerySchema.parse(req.query);
+  const headerName = req.headers['x-document-filename'];
+  const originalFilename = decodeURIComponent(
+    String(headerName || query.filename || `${query.documentType}.pdf`).slice(0, 255)
+  );
+  const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const data = await uploadLocalPrivateDocument({
+    inquiryId: query.inquiryId ?? null,
+    schoolId: query.schoolId ?? null,
+    documentType: query.documentType,
+    originalFilename,
+    mimeType,
+    buffer: req.body,
+    uploadedByAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const postRegisterPrivateDocument = async (req, res) => {
+  const body = registerPrivateDocumentSchema.parse(req.body);
+  const data = await registerPrivateDocument({
+    ...body,
+    uploadedByAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const patchReviewPrivateDocument = async (req, res) => {
+  const { documentId } = documentParamSchema.parse(req.params);
+  const body = reviewDocumentSchema.parse(req.body);
+  const data = await reviewPrivateDocument({
+    documentId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getDocumentSignedUrl = async (req, res) => {
+  const { documentId } = documentParamSchema.parse(req.params);
+  const data = await getPrivateDocumentSignedUrl(documentId);
+  res.status(200).json({ success: true, data });
+};
+
+export const getPrivateDocumentFile = async (req, res) => {
+  const { documentId } = documentParamSchema.parse(req.params);
+  const { exp, sig } = documentFileQuerySchema.parse(req.query);
+  const { filePath, mimeType, originalFilename } = await resolvePrivateDocumentDownload({
+    documentId,
+    exp,
+    sig,
+  });
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ success: false, message: 'Stored private document not found' });
+  }
+  const safeName = String(originalFilename || 'document').replace(/[^a-zA-Z0-9._-]/g, '_');
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Type', mimeType);
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+  return res.sendFile(filePath);
 };

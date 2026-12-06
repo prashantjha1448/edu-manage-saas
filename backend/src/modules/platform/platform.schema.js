@@ -47,6 +47,10 @@ export const schoolParamSchema = z.object({
 
 export const listInquiriesQuerySchema = z.object({
   status: z.enum(['pending', 'contacted', 'provisioned', 'rejected']).optional(),
+  verificationStatus: z
+    .enum(['lead', 'verifying', 'verified', 'agreement_signed', 'active', 'rejected', 'suspended'])
+    .optional(),
+  search: z.string().trim().max(120).optional(),
 });
 
 export const updateInquiryStatusSchema = z.object({
@@ -239,12 +243,20 @@ export const globalSearchQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(20).default(8),
 });
 
+const optionalNullableEmail = z
+  .union([z.string().trim().email().max(150), z.literal('')])
+  .optional()
+  .transform((v) => (v === '' ? null : v));
+
+const optionalNullableString = (maxLen) =>
+  z
+    .union([z.string().trim().max(maxLen), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v));
+
 export const updatePlatformSchoolSchema = z.object({
   name: z.string().trim().min(2).max(150).optional(),
-  email: z
-    .union([z.string().trim().email().max(150), z.literal('')])
-    .optional()
-    .transform((v) => (v === '' ? null : v)),
+  email: optionalNullableEmail,
   phone: z
     .union([z.string().trim().min(7).max(20), z.literal('')])
     .optional()
@@ -264,5 +276,281 @@ export const updatePlatformSchoolSchema = z.object({
   board: z.string().trim().min(2).max(60).optional(),
   city: z.string().trim().min(2).max(80).optional(),
   state: z.string().trim().min(2).max(80).optional(),
+  udiseCode: optionalNullableString(32),
+  affiliationNumber: optionalNullableString(64),
+  addressLine: optionalNullableString(500),
+  pinCode: optionalNullableString(16),
+  registrationType: z
+    .union([z.enum(['trust', 'society', 'company', 'other']), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  registrationName: optionalNullableString(180),
+  registrationNumber: optionalNullableString(80),
+  panNumber: optionalNullableString(20),
+  gstin: optionalNullableString(20),
+  websiteUrl: optionalNullableString(255),
+  estimatedStudents: z.coerce.number().int().min(0).max(200000).nullable().optional(),
+  estimatedTeachers: z.coerce.number().int().min(0).max(50000).nullable().optional(),
+  secondaryContactName: optionalNullableString(120),
+  secondaryContactEmail: optionalNullableEmail,
+  secondaryContactPhone: optionalNullableString(20),
+  authorizedPersonName: optionalNullableString(120),
+  authorizedPersonDesignation: optionalNullableString(80),
+  authorizedPersonPhone: optionalNullableString(20),
+  authorizedPersonEmail: optionalNullableEmail,
+  billingContactName: optionalNullableString(120),
+  billingContactEmail: optionalNullableEmail,
+  billingContactPhone: optionalNullableString(20),
   reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});
+
+export const CHECK_TYPES = [
+  'udise',
+  'board_affiliation',
+  'phone_callback',
+  'email_verification',
+  'authorization_letter',
+  'agreement',
+];
+
+export const PRIVATE_DOCUMENT_TYPES = [
+  'registration_cert',
+  'affiliation_cert',
+  'authorization_letter',
+  'agreement',
+];
+
+export const createApplicationSchema = z.object({
+  schoolName: z.string().trim().min(2).max(150),
+  schoolCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/, 'School code may only contain A-Z, 0-9, and hyphens')
+    .min(2)
+    .max(32),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
+    .min(2)
+    .max(80)
+    .optional(),
+  udiseCode: optionalNullableString(32),
+  board: z.string().trim().min(2).max(60),
+  affiliationNumber: optionalNullableString(64),
+  addressLine: z.string().trim().min(4).max(500),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(80),
+  pinCode: z
+    .string()
+    .trim()
+    .regex(/^[0-9A-Za-z -]{4,16}$/, 'Valid PIN code is required'),
+  contactPhone: z.string().trim().min(10).max(20),
+  contactEmail: z.string().trim().email().max(150),
+  contactName: z.string().trim().min(2).max(120).optional(),
+  contactDesignation: z.string().trim().min(2).max(80).default('Principal / Authorized Signatory'),
+  registrationType: z.enum(['trust', 'society', 'company', 'other']),
+  registrationName: z.string().trim().min(2).max(180),
+  registrationNumber: z.string().trim().min(2).max(80),
+  panNumber: optionalNullableString(20),
+  studentCountEstimate: z.coerce.number().int().positive().max(200000),
+  estimatedTeachers: z.coerce.number().int().min(1).max(50000),
+  gstin: optionalNullableString(20),
+  websiteUrl: optionalNullableString(255),
+  preferredDomain: optionalNullableString(150),
+  secondaryContactName: optionalNullableString(120),
+  secondaryContactEmail: optionalNullableEmail,
+  secondaryContactPhone: optionalNullableString(20),
+  assignedReviewerId: z.coerce.number().int().positive().nullable().optional(),
+  message: optionalNullableString(1500),
+});
+
+export const updateApplicationSchema = z.object({
+  schoolName: z.string().trim().min(2).max(150).optional(),
+  schoolCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/)
+    .min(2)
+    .max(32)
+    .optional(),
+  preferredSlug: optionalNullableString(80),
+  udiseCode: optionalNullableString(32),
+  board: z.string().trim().min(2).max(60).optional(),
+  affiliationNumber: optionalNullableString(64),
+  addressLine: optionalNullableString(500),
+  city: z.string().trim().min(2).max(80).optional(),
+  state: z.string().trim().min(2).max(80).optional(),
+  pinCode: optionalNullableString(16),
+  contactPhone: optionalNullableString(20),
+  contactEmail: optionalNullableEmail,
+  contactName: optionalNullableString(120),
+  contactDesignation: optionalNullableString(80),
+  registrationType: z
+    .union([z.enum(['trust', 'society', 'company', 'other']), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  registrationName: optionalNullableString(180),
+  registrationNumber: optionalNullableString(80),
+  panNumber: optionalNullableString(20),
+  studentCountEstimate: z.coerce.number().int().min(1).max(200000).nullable().optional(),
+  estimatedTeachers: z.coerce.number().int().min(1).max(50000).nullable().optional(),
+  gstin: optionalNullableString(20),
+  websiteUrl: optionalNullableString(255),
+  preferredDomain: optionalNullableString(150),
+  secondaryContactName: optionalNullableString(120),
+  secondaryContactEmail: optionalNullableEmail,
+  secondaryContactPhone: optionalNullableString(20),
+  authorizedPersonName: optionalNullableString(120),
+  authorizedPersonDesignation: optionalNullableString(80),
+  authorizedPersonPhone: optionalNullableString(20),
+  authorizedPersonEmail: optionalNullableEmail,
+  billingContactName: optionalNullableString(120),
+  billingContactEmail: optionalNullableEmail,
+  billingContactPhone: optionalNullableString(20),
+  assignedReviewerId: z.coerce.number().int().positive().nullable().optional(),
+  reason: optionalNullableString(500),
+});
+
+export const applicationCheckParamSchema = z.object({
+  inquiryId: z.coerce.number().int().positive(),
+  checkType: z.enum(['udise', 'board_affiliation', 'phone_callback', 'email_verification', 'authorization_letter', 'agreement']),
+});
+
+export const schoolCheckParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  checkType: z.enum(['udise', 'board_affiliation', 'phone_callback', 'email_verification', 'authorization_letter', 'agreement']),
+});
+
+export const updateVerificationCheckSchema = z.object({
+  status: z.enum(['pending', 'in_review', 'verified', 'failed', 'not_applicable']),
+  notes: optionalNullableString(1000),
+});
+
+export const updateVerificationStatusSchema = z.object({
+  verificationStatus: z.enum([
+    'lead',
+    'verifying',
+    'verified',
+    'agreement_signed',
+    'rejected',
+    'suspended',
+  ]),
+  reason: optionalNullableString(1000),
+  notes: optionalNullableString(1000),
+});
+
+export const documentParamSchema = z.object({
+  documentId: z.coerce.number().int().positive(),
+});
+
+export const documentUploadSignatureSchema = z
+  .object({
+    inquiryId: z.coerce.number().int().positive().optional(),
+    schoolId: z.coerce.number().int().positive().optional(),
+    documentType: z.enum([
+      'registration_cert',
+      'affiliation_cert',
+      'authorization_letter',
+      'agreement',
+    ]),
+  })
+  .refine((d) => Boolean(d.inquiryId || d.schoolId), {
+    message: 'Either inquiryId or schoolId is required',
+  });
+
+export const documentUploadQuerySchema = z
+  .object({
+    inquiryId: z.coerce.number().int().positive().optional(),
+    schoolId: z.coerce.number().int().positive().optional(),
+    documentType: z.enum([
+      'registration_cert',
+      'affiliation_cert',
+      'authorization_letter',
+      'agreement',
+    ]),
+    filename: z.string().trim().min(1).max(255).optional(),
+  })
+  .refine((d) => Boolean(d.inquiryId || d.schoolId), {
+    message: 'Either inquiryId or schoolId is required',
+  });
+
+export const registerPrivateDocumentSchema = z
+  .object({
+    inquiryId: z.coerce.number().int().positive().optional(),
+    schoolId: z.coerce.number().int().positive().optional(),
+    documentType: z.enum([
+      'registration_cert',
+      'affiliation_cert',
+      'authorization_letter',
+      'agreement',
+    ]),
+    storageKey: z
+      .string()
+      .trim()
+      .min(3)
+      .max(500)
+      .refine((v) => !/^https?:\/\//i.test(v), 'Public document URLs are not allowed'),
+    resourceType: z.enum(['image', 'raw', 'video']).default('raw'),
+    originalFilename: z.string().trim().min(1).max(255),
+    mimeType: z.enum(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']),
+    fileSizeBytes: z.coerce.number().int().positive().max(10 * 1024 * 1024),
+  })
+  .refine((d) => Boolean(d.inquiryId || d.schoolId), {
+    message: 'Either inquiryId or schoolId is required',
+  });
+
+export const reviewDocumentSchema = z.object({
+  reviewStatus: z.enum(['pending', 'approved', 'rejected']),
+  reviewNotes: optionalNullableString(1000),
+});
+
+export const documentFileQuerySchema = z.object({
+  exp: z.coerce.number().int().positive(),
+  sig: z.string().trim().min(32).max(128),
+});
+
+export const completeApplicationSchema = z.object({
+  schoolCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]+$/, 'School code may only contain A-Z, 0-9, and hyphens')
+    .min(2)
+    .max(32)
+    .optional(),
+  slug: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9-]+$/, 'Slug may only contain lowercase letters, numbers, and hyphens')
+    .min(2)
+    .max(80)
+    .optional(),
+  customDomain: optionalNullableString(150),
+  planCode: z.string().trim().min(2).max(40).default('starter'),
+  startsAt: isoDateTime.optional(),
+  endsAt: isoDateTime.optional(),
+  maxStudents: z.coerce.number().int().positive().max(200000).optional(),
+  maxTeachers: z.coerce.number().int().positive().max(50000).optional(),
+  maxAdmins: z.coerce.number().int().positive().max(100).optional(),
+  maxStorageMb: z.coerce.number().int().positive().max(10000000).optional(),
+  featureFlags: z.record(z.string(), z.boolean()).optional(),
+  billingCycle: z.enum(['monthly', 'quarterly', 'annual', 'custom']).default('annual'),
+  pricePaise: z.coerce.number().int().min(0).max(1000000000).optional(),
+  customPricePaise: z.coerce.number().int().min(0).max(1000000000).nullable().optional(),
+  paymentStatus: z.enum(['paid', 'pending', 'overdue']).default('pending'),
+  adminName: z.string().trim().min(2).max(120),
+  adminEmail: z.string().trim().email().max(150),
+  adminPhone: optionalNullableString(20),
+  adminDesignation: z.string().trim().min(2).max(80).default('Principal / School Admin'),
+  primaryColor: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .default('#0071e3'),
+  reason: z.string().trim().min(3).max(500).default('Verified onboarding completion'),
 });

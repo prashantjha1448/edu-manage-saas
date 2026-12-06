@@ -1,84 +1,55 @@
 import { useState } from 'react';
-import { CheckCircle2, RefreshCw } from 'lucide-react';
-import {
-  formatApiError,
-  useGetLeadsQuery,
-  useProvisionLeadMutation,
-  useUpdateLeadStatusMutation,
-} from '../store/platformApi.js';
-import { compactObject, formatDateTime, normalizeSlug, statusTone } from '../utils/formatters.js';
+import { useDispatch } from 'react-redux';
+import { ExternalLink, FileCheck2, Plus, RefreshCw } from 'lucide-react';
+import { setActiveTab, setDetailSchoolId } from '../store/authSlice.js';
+import { formatApiError, useGetLeadsQuery } from '../store/platformApi.js';
+import { formatDateOnly, formatDateTime, statusTone } from '../utils/formatters.js';
+import CreateSchoolWizard from './CreateSchoolWizard.jsx';
 
-const LEAD_FILTERS = ['', 'pending', 'contacted', 'provisioned', 'rejected'];
+const VERIFICATION_FILTERS = [
+  { value: '', label: 'All Applications' },
+  { value: 'lead', label: 'Lead' },
+  { value: 'verifying', label: 'Verifying' },
+  { value: 'verified', label: 'Verified' },
+  { value: 'agreement_signed', label: 'Agreement Signed' },
+  { value: 'active', label: 'Active' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'suspended', label: 'Suspended' },
+];
 
 export default function LeadsPanel({ plans }) {
-  const [statusFilter, setStatusFilter] = useState('');
+  const dispatch = useDispatch();
+  const [verificationFilter, setVerificationFilter] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [activeWizard, setActiveWizard] = useState(null); // { mode: 'new' } | { mode: 'review', inquiryId }
   const [banner, setBanner] = useState(null);
-  const [provisioningLead, setProvisioningLead] = useState(null);
-  const [provForm, setProvForm] = useState(null);
 
   const {
-    data: leads = [],
+    data: applications = [],
     isFetching: loading,
     error: fetchError,
     refetch,
-  } = useGetLeadsQuery(statusFilter);
+  } = useGetLeadsQuery({ verificationStatus: verificationFilter, search: searchText });
 
-  const [updateLeadStatus, { isLoading: updatingStatus }] = useUpdateLeadStatusMutation();
-  const [provisionLead, { isLoading: provisioning }] = useProvisionLeadMutation();
-  const busy = updatingStatus || provisioning;
-
-  async function handleStatusUpdate(lead, nextStatus) {
-    setBanner(null);
-    try {
-      await updateLeadStatus({ inquiryId: lead.id, status: nextStatus }).unwrap();
-      setBanner({ type: 'ok', text: `Marked lead ${lead.reference_code} as ${nextStatus}.` });
-    } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err) });
-    }
-  }
-
-  function openProvisionModal(lead) {
-    const baseSlug = normalizeSlug(lead.preferred_slug || lead.school_name);
-    setProvisioningLead(lead);
-    setProvForm({
-      schoolCode: (baseSlug || 'SCHOOL').toUpperCase().replace(/-/g, '').slice(0, 12),
-      slug: baseSlug,
-      customDomain: lead.preferred_domain || '',
-      adminName: lead.contact_name || '',
-      adminEmail: lead.contact_email || '',
-      adminPhone: lead.contact_phone || '',
-      adminPassword: '',
-      primaryColor: '#0071e3',
-      planCode: plans[0]?.code || 'starter',
-      reviewNotes: '',
-    });
-  }
-
-  async function handleProvision(event) {
-    event.preventDefault();
-    if (!provisioningLead || !provForm) return;
-    setBanner(null);
-    try {
-      const payload = compactObject({
-        ...provForm,
-        slug: normalizeSlug(provForm.slug || provForm.schoolCode),
-      });
-      await provisionLead({ inquiryId: provisioningLead.id, ...payload }).unwrap();
-      setBanner({
-        type: 'ok',
-        text: `Provisioned "${provisioningLead.school_name}" (${payload.schoolCode}) from lead ${provisioningLead.reference_code}.`,
-      });
-      setProvisioningLead(null);
-      setProvForm(null);
-    } catch (err) {
-      setBanner({ type: 'error', text: formatApiError(err) });
-    }
+  if (activeWizard) {
+    return (
+      <CreateSchoolWizard
+        plans={plans}
+        initialInquiryId={activeWizard.inquiryId || null}
+        onClose={() => setActiveWizard(null)}
+        onCompleted={(schoolId) => {
+          setActiveWizard(null);
+          dispatch(setDetailSchoolId(schoolId));
+          dispatch(setActiveTab('schools'));
+        }}
+      />
+    );
   }
 
   const displayError = banner || (fetchError ? { type: 'error', text: formatApiError(fetchError) } : null);
 
   return (
-    <section aria-label="Demo Leads and Provisioning">
+    <section aria-label="Applications and School Verification Workflow">
       {displayError && (
         <div className={`sa-banner ${displayError.type}`} role="status" aria-live="polite">
           {displayError.text}
@@ -88,28 +59,60 @@ export default function LeadsPanel({ plans }) {
       <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 19 }}>School Demo Leads</h2>
+            <h1 style={{ margin: 0, fontSize: 20 }}>Applications &amp; Verification</h1>
             <p className="sa-muted" style={{ margin: '4px 0 0' }}>
-              Leads submitted from the public landing page. Review, update status, or provision directly.
+              Pipeline: lead → verifying → verified → agreement_signed → active (approval gated until all mandatory checks pass).
             </p>
           </div>
           <div className="sa-actions">
-            <label htmlFor="lead-filter" className="sa-muted">Filter:</label>
+            <input
+              aria-label="Search applications by name, UDISE, or reference"
+              placeholder="Search school, UDISE, ref…"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              style={{
+                minHeight: 38,
+                padding: '6px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--fg)',
+              }}
+            />
+            <label htmlFor="app-verif-filter" className="sa-muted">Stage:</label>
             <select
-              id="lead-filter"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+              id="app-verif-filter"
+              value={verificationFilter}
+              onChange={(e) => setVerificationFilter(e.target.value)}
+              style={{
+                minHeight: 38,
+                padding: '6px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--fg)',
+              }}
             >
-              {LEAD_FILTERS.map((st) => (
-                <option key={st || 'all'} value={st}>
-                  {st ? st.toUpperCase() : 'All Leads'}
+              {VERIFICATION_FILTERS.map((opt) => (
+                <option key={opt.value || 'all'} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
-            <button type="button" className="sa-btn" onClick={refetch} disabled={loading || busy}>
+            <button type="button" className="sa-btn" onClick={refetch} disabled={loading}>
               <RefreshCw size={15} aria-hidden="true" />
               Refresh
+            </button>
+            <button
+              type="button"
+              className="sa-btn primary"
+              onClick={() => {
+                setBanner(null);
+                setActiveWizard({ mode: 'new' });
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />
+              New School Application
             </button>
           </div>
         </div>
@@ -118,65 +121,88 @@ export default function LeadsPanel({ plans }) {
           <table className="sa-table">
             <thead>
               <tr>
-                <th>Ref / Created</th>
-                <th>School</th>
-                <th>Contact</th>
-                <th>Preferred Subdomain</th>
-                <th>Status</th>
+                <th>School Name</th>
+                <th>Application Date</th>
+                <th>Board</th>
+                <th>UDISE Code</th>
+                <th>Verification Status</th>
+                <th>Document Status</th>
+                <th>Assigned Reviewer</th>
+                <th>Last Updated</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {leads.length === 0 ? (
+              {applications.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="sa-muted">
-                    {loading ? 'Loading leads…' : 'No demo leads match this filter.'}
+                  <td colSpan={9} className="sa-muted">
+                    {loading ? 'Loading applications…' : 'No applications match the selected verification stage.'}
                   </td>
                 </tr>
               ) : (
-                leads.map((lead) => (
-                  <tr key={lead.id}>
+                applications.map((app) => (
+                  <tr key={app.id}>
                     <td>
-                      <strong className="sa-mono">{lead.reference_code}</strong>
-                      <div className="sa-muted">{formatDateTime(lead.created_at)}</div>
-                    </td>
-                    <td>
-                      <strong>{lead.school_name}</strong>
+                      <button
+                        type="button"
+                        className="sa-link-btn"
+                        onClick={() => setActiveWizard({ mode: 'review', inquiryId: app.id })}
+                      >
+                        {app.school_name}
+                      </button>
                       <div className="sa-muted">
-                        {[lead.board, lead.city, lead.state].filter(Boolean).join(' · ') || '—'}
-                        {lead.student_count_estimate ? ` · ~${lead.student_count_estimate} students` : ''}
+                        <span className="sa-mono">{app.reference_code}</span>
+                        {app.school_code ? ` · ${app.school_code}` : ''}
+                        {app.city ? ` · ${app.city}` : ''}
                       </div>
-                      {lead.message && <div className="sa-muted">{lead.message}</div>}
                     </td>
+                    <td className="sa-muted">{formatDateOnly(app.created_at)}</td>
+                    <td>{app.board || '—'}</td>
+                    <td className="sa-mono">{app.udise_code || '—'}</td>
                     <td>
-                      <div>{lead.contact_name}</div>
-                      <div className="sa-muted">{lead.contact_email || lead.contact_phone || '—'}</div>
-                    </td>
-                    <td>
-                      <div>{lead.preferred_slug || '—'}</div>
-                      {lead.preferred_domain && <div className="sa-muted">{lead.preferred_domain}</div>}
-                    </td>
-                    <td>
-                      <span className={`sa-badge ${statusTone(lead.status)}`}>{lead.status}</span>
-                      {lead.provisioned_school_code && (
-                        <div className="sa-muted">Code: {lead.provisioned_school_code}</div>
+                      <span className={`sa-badge ${statusTone(app.verification_status)}`}>
+                        {app.verification_status || 'lead'}
+                      </span>
+                      {typeof app.checks_total_count === 'number' && app.checks_total_count > 0 && (
+                        <div className="sa-muted">
+                          {app.checks_passed_count ?? 0}/{app.checks_total_count} checks
+                        </div>
                       )}
                     </td>
                     <td>
+                      <span className={`sa-badge ${statusTone(app.document_status)}`}>
+                        {app.document_status || 'pending'}
+                      </span>
+                      {typeof app.docs_total_count === 'number' && app.docs_total_count > 0 && (
+                        <div className="sa-muted">
+                          {app.docs_approved_count ?? 0}/{app.docs_total_count} approved
+                        </div>
+                      )}
+                    </td>
+                    <td>{app.assigned_reviewer_name || 'Unassigned'}</td>
+                    <td className="sa-muted">{formatDateTime(app.updated_at)}</td>
+                    <td>
                       <div className="sa-actions">
-                        {lead.status !== 'provisioned' && (
-                          <>
-                            <button type="button" className="sa-btn primary" onClick={() => openProvisionModal(lead)} disabled={busy}>
-                              <CheckCircle2 size={14} aria-hidden="true" />
-                              Provision
-                            </button>
-                            <button type="button" className="sa-btn" onClick={() => handleStatusUpdate(lead, 'contacted')} disabled={busy}>
-                              Contacted
-                            </button>
-                            <button type="button" className="sa-btn danger" onClick={() => handleStatusUpdate(lead, 'rejected')} disabled={busy}>
-                              Reject
-                            </button>
-                          </>
+                        <button
+                          type="button"
+                          className="sa-btn primary"
+                          onClick={() => setActiveWizard({ mode: 'review', inquiryId: app.id })}
+                        >
+                          <FileCheck2 size={14} aria-hidden="true" />
+                          Verify / Review
+                        </button>
+                        {app.provisioned_school_id && (
+                          <button
+                            type="button"
+                            className="sa-btn"
+                            onClick={() => {
+                              dispatch(setDetailSchoolId(String(app.provisioned_school_id)));
+                              dispatch(setActiveTab('schools'));
+                            }}
+                          >
+                            <ExternalLink size={14} aria-hidden="true" />
+                            Profile
+                          </button>
                         )}
                       </div>
                     </td>
@@ -187,79 +213,6 @@ export default function LeadsPanel({ plans }) {
           </table>
         </div>
       </div>
-
-      {provisioningLead && provForm && (
-        <form className="sa-card sa-form" onSubmit={handleProvision}>
-          <h3 style={{ margin: 0, fontSize: 17 }}>
-            Provision School From Lead {provisioningLead.reference_code} ({provisioningLead.school_name})
-          </h3>
-          <div className="sa-form-row">
-            <div className="sa-field">
-              <label htmlFor="prov-code">School Code</label>
-              <input id="prov-code" required value={provForm.schoolCode} onChange={(e) => setProvForm({ ...provForm, schoolCode: e.target.value.toUpperCase() })} />
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-slug">Subdomain Slug</label>
-              <input id="prov-slug" required value={provForm.slug} onChange={(e) => setProvForm({ ...provForm, slug: e.target.value })} />
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-plan">Plan</label>
-              <select id="prov-plan" value={provForm.planCode} onChange={(e) => setProvForm({ ...provForm, planCode: e.target.value })}>
-                {plans.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-domain">Custom Domain (optional)</label>
-              <input id="prov-domain" value={provForm.customDomain} onChange={(e) => setProvForm({ ...provForm, customDomain: e.target.value })} />
-            </div>
-          </div>
-
-          <div className="sa-form-row">
-            <div className="sa-field">
-              <label htmlFor="prov-aname">Admin Name</label>
-              <input id="prov-aname" required value={provForm.adminName} onChange={(e) => setProvForm({ ...provForm, adminName: e.target.value })} />
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-aemail">Admin Email</label>
-              <input id="prov-aemail" type="email" value={provForm.adminEmail} onChange={(e) => setProvForm({ ...provForm, adminEmail: e.target.value })} />
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-aphone">Admin Phone</label>
-              <input id="prov-aphone" value={provForm.adminPhone} onChange={(e) => setProvForm({ ...provForm, adminPhone: e.target.value })} />
-            </div>
-            <div className="sa-field">
-              <label htmlFor="prov-apw">Temporary Admin Password</label>
-              <input id="prov-apw" type="password" required minLength={8} value={provForm.adminPassword} onChange={(e) => setProvForm({ ...provForm, adminPassword: e.target.value })} />
-            </div>
-          </div>
-
-          <div className="sa-field">
-            <label htmlFor="prov-notes">Review Notes (optional)</label>
-            <input id="prov-notes" value={provForm.reviewNotes} onChange={(e) => setProvForm({ ...provForm, reviewNotes: e.target.value })} />
-          </div>
-
-          <div className="sa-actions">
-            <button type="submit" className="sa-btn primary" disabled={busy}>
-              Confirm Provisioning
-            </button>
-            <button
-              type="button"
-              className="sa-btn"
-              onClick={() => {
-                setProvisioningLead(null);
-                setProvForm(null);
-              }}
-              disabled={busy}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
     </section>
   );
 }

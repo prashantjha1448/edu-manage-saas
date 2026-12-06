@@ -8,3 +8,4 @@ docs/NEON.txt
 *.keystore
 mobile/android/key.properties
 mobile/android/keystore/
+backend/private_storage/

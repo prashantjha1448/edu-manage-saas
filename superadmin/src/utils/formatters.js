@@ -8,15 +8,25 @@ const STATUS_BADGE_MAP = {
   resolved: 'ok',
   closed: 'ok',
   provisioned: 'ok',
+  verified: 'ok',
+  agreement_signed: 'ok',
+  approved: 'ok',
+  not_applicable: 'ok',
   low: 'ok',
   grace: 'warn',
   limited: 'warn',
   in_progress: 'warn',
+  in_review: 'warn',
+  verifying: 'warn',
+  submitted: 'warn',
+  incomplete: 'warn',
+  lead: 'warn',
   contacted: 'warn',
   pending: 'warn',
   medium: 'warn',
   expired: 'danger',
   locked: 'danger',
+  suspended: 'danger',
   failed: 'danger',
   refunded: 'danger',
   rejected: 'danger',
@@ -114,4 +124,12 @@ export function normalizeSlug(value) {
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+export function formatFileSize(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
 }
