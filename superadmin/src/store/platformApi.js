@@ -69,6 +69,7 @@ export const platformApi = createApi({
     'Schools',
     'SchoolDetails',
     'SchoolAuditLogs',
+    'AdminGovernance',
     'Leads',
     'ApplicationDetails',
     'PlatformAdmins',
@@ -219,7 +220,43 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'Analytics'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'SchoolAuditLogs', 'AdminGovernance', 'Analytics'],
+    }),
+
+    getSchoolAdminGovernance: builder.query({
+      query: (schoolId) => `/platform/schools/${schoolId}/admins/governance`,
+      transformResponse: (res) => res?.data,
+      providesTags: ['AdminGovernance'],
+    }),
+
+    revokeSchoolAdminInvite: builder.mutation({
+      query: ({ schoolId, invitationId, reason }) => ({
+        url: `/platform/schools/${schoolId}/admins/invites/${invitationId}`,
+        method: 'DELETE',
+        body: reason ? { reason } : {},
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['AdminGovernance', 'SchoolDetails', 'SchoolAuditLogs'],
+    }),
+
+    transferPrimaryAdmin: builder.mutation({
+      query: ({ schoolId, ...body }) => ({
+        url: `/platform/schools/${schoolId}/admins/transfer-primary`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['AdminGovernance', 'Schools', 'SchoolDetails', 'SchoolAuditLogs'],
+    }),
+
+    recoverSchoolAdmin2fa: builder.mutation({
+      query: ({ schoolId, userId, ...body }) => ({
+        url: `/platform/schools/${schoolId}/admins/${userId}/recover-2fa`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['AdminGovernance', 'SchoolDetails', 'SchoolAuditLogs'],
     }),
 
     updateLicense: builder.mutation({
@@ -545,6 +582,10 @@ export const {
   useCreateSchoolMutation,
   useUpdateAccountManagerMutation,
   useCreateSchoolAdminMutation,
+  useGetSchoolAdminGovernanceQuery,
+  useRevokeSchoolAdminInviteMutation,
+  useTransferPrimaryAdminMutation,
+  useRecoverSchoolAdmin2faMutation,
   useUpdateLicenseMutation,
   usePatchLicenseStatusMutation,
   useGetPurchasesQuery,

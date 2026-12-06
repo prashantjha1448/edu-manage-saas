@@ -1,7 +1,9 @@
 import { pool } from '../../config/db.js';
 import { assertSchoolSeatLimitTx } from '../../middlewares/license.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { generateTotpSecret } from '../../utils/totp.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
+import { createInviteInTx } from './platform.invitations.repository.js';
 import {
   insertPlatformAuditLogTx,
   seedVerificationChecksTx,
@@ -250,27 +252,42 @@ const insertInitialLicenseForSchoolTx = async (client, { schoolId, planCode, upd
   return rows[0] || null;
 };
 
-const upsertSchoolAdminUserTx = async (client, { schoolId, name, email, phone, passwordHash }) => {
+const upsertSchoolAdminUserTx = async (client, { schoolId, name, email, phone }) => {
   let userId;
+  let hasSecret = false;
   if (email) {
     const byEmail = await client.query(
-      `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
+      `SELECT id, totp_secret FROM users WHERE LOWER(email) = $1 LIMIT 1`,
       [email.toLowerCase()]
     );
-    if (byEmail.rows[0]) userId = byEmail.rows[0].id;
+    if (byEmail.rows[0]) {
+      userId = byEmail.rows[0].id;
+      hasSecret = Boolean(byEmail.rows[0].totp_secret);
+    }
   }
   if (!userId && phone) {
-    const byPhone = await client.query(`SELECT id FROM users WHERE phone = $1 LIMIT 1`, [phone]);
-    if (byPhone.rows[0]) userId = byPhone.rows[0].id;
+    const byPhone = await client.query(`SELECT id, totp_secret FROM users WHERE phone = $1 LIMIT 1`, [phone]);
+    if (byPhone.rows[0]) {
+      userId = byPhone.rows[0].id;
+      hasSecret = Boolean(byPhone.rows[0].totp_secret);
+    }
   }
   if (!userId) {
     const inserted = await client.query(
-      `INSERT INTO users (name, email, phone, password_hash, is_active)
-       VALUES ($1, $2, $3, $4, TRUE)
+      `INSERT INTO users (
+         name, email, phone, password_hash, totp_secret, totp_enabled,
+         must_setup_2fa, onboarding_status, is_active
+       )
+       VALUES ($1, $2, $3, NULL, $4, FALSE, TRUE, 'invited', TRUE)
        RETURNING id`,
-      [name, email ? email.toLowerCase() : null, phone || null, passwordHash]
+      [name, email ? email.toLowerCase() : null, phone || null, generateTotpSecret()]
     );
     userId = inserted.rows[0].id;
+  } else if (!hasSecret) {
+    await client.query(
+      `UPDATE users SET totp_secret = $2, must_setup_2fa = TRUE WHERE id = $1`,
+      [userId, generateTotpSecret()]
+    );
   }
 
   await client.query(
@@ -291,7 +308,7 @@ export const provisionSchoolFromInquiryTx = async ({
   adminNameOverride = null,
   adminEmailOverride = null,
   adminPhoneOverride = null,
-  passwordHash,
+  adminDesignation = 'Principal / School Admin',
   primaryColor = '#1d4ed8',
   planCode = 'starter',
   reviewNotes = null,
@@ -355,7 +372,23 @@ export const provisionSchoolFromInquiryTx = async ({
       name: adminName,
       email: adminEmail,
       phone: adminPhone,
-      passwordHash,
+    });
+
+    await client.query(`UPDATE schools SET primary_admin_user_id = $2 WHERE id = $1`, [
+      school.id,
+      admin.userId,
+    ]);
+
+    const { invitation, rawToken } = await createInviteInTx(client, {
+      schoolId: school.id,
+      invitedUserId: admin.userId,
+      name: adminName,
+      email: adminEmail,
+      phone: adminPhone,
+      designation: adminDesignation,
+      isPrimaryAdmin: true,
+      invitedByAdminId: reviewerPlatformAdminId,
+      ipAddress,
     });
 
     await client.query(
@@ -404,6 +437,8 @@ export const provisionSchoolFromInquiryTx = async ({
       site: siteRes.rows[0],
       admin,
       license,
+      invitation,
+      inviteToken: rawToken,
     };
   } catch (err) {
     await client.query('ROLLBACK');
@@ -424,7 +459,7 @@ export const createPlatformSchoolTx = async ({
   adminName,
   adminEmail = null,
   adminPhone = null,
-  passwordHash,
+  adminDesignation = 'Principal / School Admin',
   planCode = 'starter',
   startsAt = null,
   endsAt = null,
@@ -470,7 +505,23 @@ export const createPlatformSchoolTx = async ({
       name: adminName,
       email: adminEmail,
       phone: adminPhone,
-      passwordHash,
+    });
+
+    await client.query(`UPDATE schools SET primary_admin_user_id = $2 WHERE id = $1`, [
+      school.id,
+      admin.userId,
+    ]);
+
+    const { invitation, rawToken } = await createInviteInTx(client, {
+      schoolId: school.id,
+      invitedUserId: admin.userId,
+      name: adminName,
+      email: adminEmail,
+      phone: adminPhone,
+      designation: adminDesignation,
+      isPrimaryAdmin: true,
+      invitedByAdminId: platformAdminId,
+      ipAddress,
     });
 
     await client.query(
@@ -529,7 +580,14 @@ export const createPlatformSchoolTx = async ({
     );
 
     await client.query('COMMIT');
-    return { school, site: siteRes.rows[0], admin, license: licRes.rows[0] };
+    return {
+      school,
+      site: siteRes.rows[0],
+      admin,
+      license: licRes.rows[0],
+      invitation,
+      inviteToken: rawToken,
+    };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -543,7 +601,6 @@ export const addSchoolAdminForPlatformTx = async ({
   name,
   email = null,
   phone = null,
-  passwordHash,
   platformAdminId,
   ipAddress,
 }) => {
@@ -562,7 +619,6 @@ export const addSchoolAdminForPlatformTx = async ({
       name,
       email,
       phone,
-      passwordHash,
     });
 
     await recordAuditLog(
@@ -1647,11 +1703,15 @@ export const findSchoolFullDetails = async (schoolId) => {
     centralModulesRes,
   ] = await Promise.all([
       pool.query(
-        `SELECT u.id, u.name, u.email, u.phone, u.is_active, usr.created_at AS assigned_at
+        `SELECT u.id, u.name, u.email, u.phone, u.is_active,
+                u.totp_enabled, u.must_setup_2fa, u.onboarding_status, u.activated_at,
+                usr.created_at AS assigned_at,
+                (s.primary_admin_user_id = u.id) AS is_primary_admin
          FROM user_school_roles usr
          JOIN users u ON u.id = usr.user_id
+         JOIN schools s ON s.id = usr.school_id
          WHERE usr.school_id = $1 AND usr.role = 'admin'
-         ORDER BY usr.created_at ASC`,
+         ORDER BY (s.primary_admin_user_id = u.id) DESC, usr.created_at ASC`,
         [schoolId]
       ),
       pool.query(

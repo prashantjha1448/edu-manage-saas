@@ -7,9 +7,16 @@ import {
   signAccessToken,
   signMobile2faToken,
   signRefreshToken,
+  signSchoolAdminMfaToken,
   verifyMobile2faToken,
   verifyRefreshToken,
+  verifySchoolAdminMfaToken,
 } from '../../utils/jwt.js';
+import {
+  buildOtpAuthUri,
+  generateTotpSecret,
+  verifyTotpCode,
+} from '../../utils/totp.js';
 import {
   consumeVerifiedOtp,
   issueOtp,
@@ -26,7 +33,15 @@ import {
   revokeAllUserRefreshTokens,
   revokeRefreshToken,
   saveRefreshToken,
+  saveUserTotpEnrollment,
 } from './auth.repository.js';
+import {
+  acceptSchoolAdminInviteTx,
+  consumePasswordResetTokenTx,
+  ensureInviteTotpSecretTx,
+  findActiveInvitationByHash,
+  savePasswordResetTokenTx,
+} from './auth.adminOnboarding.repository.js';
 
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -84,9 +99,15 @@ const defaultAuthDeps = {
   findUserSchoolRoles,
   findUserById,
   saveRefreshToken,
+  saveUserTotpEnrollment,
   findRefreshTokenByHash,
   revokeRefreshToken,
   revokeAllUserRefreshTokens,
+  findActiveInvitationByHash,
+  ensureInviteTotpSecretTx,
+  acceptSchoolAdminInviteTx,
+  savePasswordResetTokenTx,
+  consumePasswordResetTokenTx,
 };
 
 export const loginWithPassword = async (
@@ -122,13 +143,48 @@ export const loginWithPassword = async (
   const normalizedClientType = clientType === 'mobile' ? 'mobile' : 'web';
   const allRoles = await deps.findUserSchoolRoles(user.id);
   const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
+  const hasAdminRole = allRoles.some((r) => r.role === 'admin');
 
   if (
     normalizedClientType === 'mobile' &&
-    allRoles.some((r) => r.role === 'admin') &&
+    hasAdminRole &&
     nonAdminRoles.length === 0
   ) {
     throw new ApiError(403, 'Admin access web par hai');
+  }
+
+  // Mandatory TOTP 2FA challenge for School Admins signing in on Web
+  if (
+    normalizedClientType === 'web' &&
+    hasAdminRole &&
+    (user.totp_enabled || user.must_setup_2fa)
+  ) {
+    let secret = user.totp_secret;
+    let setupRequired = Boolean(user.must_setup_2fa || !secret);
+    if (!secret) {
+      secret = generateTotpSecret();
+      setupRequired = true;
+      await (deps.saveUserTotpEnrollment || saveUserTotpEnrollment)({
+        userId: user.id,
+        totpSecret: secret,
+        activate: false,
+      });
+    }
+    const mfaToken = signSchoolAdminMfaToken({ userId: user.id, setupRequired });
+    return {
+      requires2fa: true,
+      setupRequired,
+      mfaToken,
+      user: { id: user.id, name: user.name, email: user.email },
+      ...(setupRequired && {
+        otpauthUri: buildOtpAuthUri({
+          secret,
+          email: user.email || user.phone || `admin-${user.id}`,
+          issuer: 'SchoolHub School Admin',
+        }),
+        manualSecret: secret,
+      }),
+    };
   }
 
   const roles = normalizedClientType === 'mobile' ? nonAdminRoles : allRoles;
@@ -442,4 +498,172 @@ export const getMyContexts = async (
       driver: driverProfiles,
     },
   };
+};
+
+export const verifySchoolAdminWeb2fa = async (
+  { mfaToken, totpCode, userAgent, ipAddress },
+  deps = defaultAuthDeps
+) => {
+  const decoded = verifySchoolAdminMfaToken(mfaToken);
+  const user = await deps.findUserById(decoded.userId);
+  if (!user || !user.is_active || !user.totp_secret) {
+    throw new ApiError(401, 'School admin 2FA verification failed');
+  }
+  if (!verifyTotpCode({ secret: user.totp_secret, code: totpCode })) {
+    throw new ApiError(401, 'Invalid 6-digit TOTP authenticator code');
+  }
+
+  await (deps.saveUserTotpEnrollment || saveUserTotpEnrollment)({
+    userId: user.id,
+    activate: true,
+  });
+
+  const roles = await deps.findUserSchoolRoles(user.id);
+  const { accessToken, refreshToken } = await issueSessionTokens(
+    { userId: user.id, clientType: 'web', userAgent, ipAddress },
+    deps
+  );
+
+  return {
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+    },
+    roles,
+    clientType: 'web',
+    accessToken,
+    refreshToken,
+  };
+};
+
+export const inspectAdminInviteToken = async (rawToken, deps = defaultAuthDeps) => {
+  if (!rawToken || String(rawToken).trim().length < 32) {
+    throw new ApiError(400, 'Invalid invitation token format');
+  }
+  const tokenHash = hashToken(rawToken.trim());
+  const invite = await (deps.findActiveInvitationByHash || findActiveInvitationByHash)(tokenHash);
+  if (!invite) {
+    throw new ApiError(404, 'Invitation link not found');
+  }
+  if (invite.revoked_at) {
+    throw new ApiError(410, 'This administrator invitation has been revoked');
+  }
+  if (invite.consumed_at) {
+    throw new ApiError(409, 'This single-use administrator invitation has already been accepted');
+  }
+  if (new Date(invite.expires_at) <= new Date()) {
+    throw new ApiError(410, 'This 48-hour invitation has expired. Request a new invitation.');
+  }
+
+  let totpSecret = invite.totp_secret;
+  if (!totpSecret && invite.invited_user_id) {
+    totpSecret = generateTotpSecret();
+    await (deps.ensureInviteTotpSecretTx || ensureInviteTotpSecretTx)({
+      userId: invite.invited_user_id,
+      totpSecret,
+    });
+  }
+
+  return {
+    id: invite.id,
+    schoolId: invite.school_id,
+    schoolName: invite.school_name,
+    schoolCode: invite.school_code,
+    name: invite.name,
+    email: invite.email,
+    designation: invite.designation,
+    isPrimaryAdmin: invite.is_primary_admin,
+    expiresAt: invite.expires_at,
+    otpauthUri: totpSecret
+      ? buildOtpAuthUri({
+          secret: totpSecret,
+          email: invite.email,
+          issuer: `SchoolHub (${invite.school_code})`,
+        })
+      : null,
+    manualSecret: totpSecret || null,
+  };
+};
+
+export const acceptAdminInvite = async (
+  { token, password, totpCode, userAgent, ipAddress },
+  deps = defaultAuthDeps
+) => {
+  const tokenHash = hashToken(token.trim());
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  const accepted = await (deps.acceptSchoolAdminInviteTx || acceptSchoolAdminInviteTx)({
+    tokenHash,
+    passwordHash,
+    verifyTotpFn: (secret) => verifyTotpCode({ secret, code: totpCode }),
+    ipAddress,
+  });
+
+  const roles = await deps.findUserSchoolRoles(accepted.user.id);
+  const { accessToken, refreshToken } = await issueSessionTokens(
+    { userId: accepted.user.id, clientType: 'web', userAgent, ipAddress },
+    deps
+  );
+
+  return {
+    user: {
+      id: accepted.user.id,
+      name: accepted.user.name,
+      email: accepted.user.email,
+      phone: accepted.user.phone,
+    },
+    roles,
+    clientType: 'web',
+    accessToken,
+    refreshToken,
+  };
+};
+
+export const requestSelfPasswordReset = async (
+  { email, ipAddress },
+  deps = defaultAuthDeps
+) => {
+  const normalized = email.trim().toLowerCase();
+  const user = await deps.findUserByEmail(normalized);
+  if (!user || !user.is_active) {
+    return {
+      accepted: true,
+      message: 'If an active account exists for this email, password reset instructions have been issued.',
+    };
+  }
+
+  const rawResetToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashToken(rawResetToken);
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+  await (deps.savePasswordResetTokenTx || savePasswordResetTokenTx)({
+    userId: user.id,
+    tokenHash,
+    expiresAt,
+    ipAddress,
+  });
+
+  return {
+    accepted: true,
+    message: 'If an active account exists for this email, password reset instructions have been issued.',
+    ...(process.env.NODE_ENV !== 'production' && { devResetToken: rawResetToken }),
+  };
+};
+
+export const confirmSelfPasswordReset = async (
+  { token, newPassword, totpCode = null, ipAddress },
+  deps = defaultAuthDeps
+) => {
+  const tokenHash = hashToken(token.trim());
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+
+  return (deps.consumePasswordResetTokenTx || consumePasswordResetTokenTx)({
+    tokenHash,
+    passwordHash,
+    totpCode,
+    verifyTotpFn: (secret, code) => verifyTotpCode({ secret, code }),
+    ipAddress,
+  });
 };

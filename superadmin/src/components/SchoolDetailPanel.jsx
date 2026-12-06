@@ -18,11 +18,15 @@ import {
   formatApiError,
   useApplyLicenseLifecycleMutation,
   useCreateSchoolAdminMutation,
+  useGetSchoolAdminGovernanceQuery,
   useGetSchoolAuditLogsQuery,
   useGetSchoolDetailsQuery,
   useLazyExportSchoolDataQuery,
   useOverrideSchoolModuleMutation,
   useRecordPurchaseMutation,
+  useRecoverSchoolAdmin2faMutation,
+  useRevokeSchoolAdminInviteMutation,
+  useTransferPrimaryAdminMutation,
   useUpdateAccountManagerMutation,
   useUpdateSchoolProfileMutation,
 } from '../store/platformApi.js';
@@ -65,16 +69,26 @@ export default function SchoolDetailPanel({
   const { data: auditLogs = [], isFetching: loadingAudits } = useGetSchoolAuditLogsQuery(schoolId, {
     skip: !schoolId,
   });
+  const { data: adminGovernance, isFetching: loadingGovernance } = useGetSchoolAdminGovernanceQuery(schoolId, {
+    skip: !schoolId || section !== 'admins',
+  });
 
   const [updateSchoolProfile, { isLoading: savingProfile }] = useUpdateSchoolProfileMutation();
   const [updateAccountManager, { isLoading: savingManager }] = useUpdateAccountManagerMutation();
   const [recordPurchase, { isLoading: savingPurchase }] = useRecordPurchaseMutation();
   const [createSchoolAdmin, { isLoading: savingAdmin }] = useCreateSchoolAdminMutation();
+  const [revokeSchoolAdminInvite, { isLoading: revokingInvite }] = useRevokeSchoolAdminInviteMutation();
+  const [transferPrimaryAdmin, { isLoading: transferringPrimary }] = useTransferPrimaryAdminMutation();
+  const [recoverSchoolAdmin2fa, { isLoading: recovering2fa }] = useRecoverSchoolAdmin2faMutation();
   const [applyLicenseLifecycle, { isLoading: savingLifecycle }] = useApplyLicenseLifecycleMutation();
   const [overrideSchoolModule, { isLoading: savingModule }] = useOverrideSchoolModuleMutation();
   const [triggerExport, { isFetching: exporting }] = useLazyExportSchoolDataQuery();
 
   const [licenseConfirm, setLicenseConfirm] = useState(null);
+  const [adminConfirm, setAdminConfirm] = useState(null);
+  const [issuedInvite, setIssuedInvite] = useState(null);
+  const [recoveryMethod, setRecoveryMethod] = useState('video_kyc_callback');
+  const [revokePrevSessions, setRevokePrevSessions] = useState(true);
   const [licForm, setLicForm] = useState({
     planCode: 'starter',
     maxStudents: '500',
@@ -132,12 +146,15 @@ export default function SchoolDetailPanel({
     name: '',
     email: '',
     phone: '',
-    password: '',
+    designation: 'Principal / School Admin',
+    isPrimaryAdmin: false,
   });
 
   useEffect(() => {
     setSection('overview');
     setBanner(null);
+    setIssuedInvite(null);
+    setAdminConfirm(null);
   }, [schoolId]);
 
   useEffect(() => {
@@ -348,13 +365,80 @@ export default function SchoolDetailPanel({
   async function handleAdminSubmit(event) {
     event.preventDefault();
     setBanner(null);
+    setIssuedInvite(null);
     try {
-      await createSchoolAdmin({
+      const result = await createSchoolAdmin({
         schoolId: school.id,
-        ...compactObject(adminForm),
+        ...compactObject({
+          name: adminForm.name,
+          email: adminForm.email,
+          phone: adminForm.phone,
+          designation: adminForm.designation,
+        }),
+        isPrimaryAdmin: Boolean(adminForm.isPrimaryAdmin),
       }).unwrap();
-      setBanner({ type: 'ok', text: `Added school admin "${adminForm.name}".` });
-      setAdminForm({ name: '', email: '', phone: '', password: '' });
+      const baseWebUrl = import.meta.env.VITE_SCHOOL_WEB_URL || window.location.origin;
+      setIssuedInvite({
+        name: adminForm.name,
+        email: adminForm.email,
+        inviteUrl: result?.inviteToken
+          ? `${baseWebUrl.replace(/\/$/, '')}/admin-invite/${result.inviteToken}`
+          : '',
+        expiresAt: result?.invitation?.expires_at || '',
+        warning: result?.warningFewerThanTwoAdmins,
+      });
+      setBanner({
+        type: 'ok',
+        text: `Issued 48h passwordless onboarding invite for "${adminForm.name}". Only SHA-256 token hash is stored.`,
+      });
+      setAdminForm({
+        name: '',
+        email: '',
+        phone: '',
+        designation: 'Principal / School Admin',
+        isPrimaryAdmin: false,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
+
+  async function confirmAdminAction(reason) {
+    if (!adminConfirm || !school) return;
+    const cfg = adminConfirm;
+    setAdminConfirm(null);
+    setBanner(null);
+    try {
+      if (cfg.kind === 'revoke_invite') {
+        await revokeSchoolAdminInvite({
+          schoolId: school.id,
+          invitationId: cfg.invitation.id,
+          reason,
+        }).unwrap();
+        setBanner({ type: 'ok', text: `Revoked pending admin invite for ${cfg.invitation.email}.` });
+      } else if (cfg.kind === 'transfer_primary') {
+        const res = await transferPrimaryAdmin({
+          schoolId: school.id,
+          toUserId: cfg.admin.id,
+          revokePreviousAdminSessions: Boolean(revokePrevSessions),
+          reason,
+        }).unwrap();
+        setBanner({
+          type: 'ok',
+          text: `Primary Admin transferred to ${cfg.admin.name}. Revoked ${res?.revokedSessionsCount ?? 0} previous session(s).`,
+        });
+      } else if (cfg.kind === 'recover_2fa') {
+        const res = await recoverSchoolAdmin2fa({
+          schoolId: school.id,
+          userId: cfg.admin.id,
+          verificationMethod: recoveryMethod,
+          reason,
+        }).unwrap();
+        setBanner({
+          type: 'ok',
+          text: `2FA recovery completed for ${cfg.admin.name} (${res?.revokedSessionsCount ?? 0} session(s) revoked). Mandatory TOTP setup is required at next login.`,
+        });
+      }
     } catch (err) {
       setBanner({ type: 'error', text: formatApiError(err) });
     }
@@ -994,84 +1078,357 @@ export default function SchoolDetailPanel({
         </div>
       )}
 
-      {section === 'admins' && (
-        <div className="sa-two-col">
-          <div className="sa-subcard">
-            <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Account Manager (Platform Team)</h2>
-            <form className="sa-form" onSubmit={handleManagerSubmit}>
-              <div className="sa-field">
-                <label htmlFor="mgr-name">Handler Full Name</label>
-                <input id="mgr-name" required value={managerForm.accountManagerName} onChange={(e) => setManagerForm({ ...managerForm, accountManagerName: e.target.value })} />
-              </div>
-              <div className="sa-form-row">
-                <div className="sa-field">
-                  <label htmlFor="mgr-email">Email</label>
-                  <input id="mgr-email" type="email" value={managerForm.accountManagerEmail} onChange={(e) => setManagerForm({ ...managerForm, accountManagerEmail: e.target.value })} />
-                </div>
-                <div className="sa-field">
-                  <label htmlFor="mgr-phone">Phone</label>
-                  <input id="mgr-phone" value={managerForm.accountManagerPhone} onChange={(e) => setManagerForm({ ...managerForm, accountManagerPhone: e.target.value })} />
-                </div>
-              </div>
-              <button type="submit" className="sa-btn primary" disabled={savingManager}>Save Account Handler</button>
-            </form>
-          </div>
+      {section === 'admins' && (() => {
+        const govAdmins = adminGovernance?.admins || admins;
+        const invitations = adminGovernance?.invitations || [];
+        const govLogs = adminGovernance?.logs || [];
+        const primaryAdminId = adminGovernance?.school?.primary_admin_user_id || school.primary_admin_user_id;
+        const activeAdminCount =
+          adminGovernance?.activeAdminsCount ?? govAdmins.filter((a) => a.is_active).length;
+        const govBusy = savingAdmin || revokingInvite || transferringPrimary || recovering2fa;
 
-          <div className="sa-subcard">
-            <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>School Administrators ({admins.length})</h2>
-            {admins.filter((a) => a.is_active).length < 2 && (
-              <div className="sa-banner warn" role="status">
-                Fewer than 2 active school admins configured. Recommend inviting a backup administrator (48h token invites in Phase 4).
+        return (
+          <div className="sa-stack">
+            <div className="sa-two-col">
+              <div className="sa-subcard">
+                <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Account Manager (Platform Team)</h2>
+                <form className="sa-form" onSubmit={handleManagerSubmit}>
+                  <div className="sa-field">
+                    <label htmlFor="mgr-name">Handler Full Name</label>
+                    <input id="mgr-name" required value={managerForm.accountManagerName} onChange={(e) => setManagerForm({ ...managerForm, accountManagerName: e.target.value })} />
+                  </div>
+                  <div className="sa-form-row">
+                    <div className="sa-field">
+                      <label htmlFor="mgr-email">Email</label>
+                      <input id="mgr-email" type="email" value={managerForm.accountManagerEmail} onChange={(e) => setManagerForm({ ...managerForm, accountManagerEmail: e.target.value })} />
+                    </div>
+                    <div className="sa-field">
+                      <label htmlFor="mgr-phone">Phone</label>
+                      <input id="mgr-phone" value={managerForm.accountManagerPhone} onChange={(e) => setManagerForm({ ...managerForm, accountManagerPhone: e.target.value })} />
+                    </div>
+                  </div>
+                  <button type="submit" className="sa-btn primary" disabled={savingManager}>Save Account Handler</button>
+                </form>
               </div>
-            )}
-            <div className="sa-table-wrap" style={{ marginBottom: 12 }}>
-              <table className="sa-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Contact</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {admins.length === 0 ? (
-                    <tr><td colSpan={3} className="sa-muted">No school admin assigned yet.</td></tr>
-                  ) : (
-                    admins.map((a) => (
-                      <tr key={a.id}>
-                        <td><strong>{a.name}</strong></td>
-                        <td>{a.email || a.phone || '—'}</td>
-                        <td><span className={`sa-badge ${a.is_active ? 'ok' : 'danger'}`}>{a.is_active ? 'active' : 'inactive'}</span></td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+
+              <div className="sa-subcard">
+                <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>
+                  Invite School Admin (48h Single-Use Token)
+                </h2>
+                <p className="sa-muted" style={{ margin: '0 0 10px', fontSize: 12.5 }}>
+                  Super Admins never set or view school admin passwords. Only a SHA-256 token hash is stored; the invited admin creates their own password and mandatory TOTP 2FA on first sign-up.
+                </p>
+                <form className="sa-form" onSubmit={handleAdminSubmit}>
+                  <div className="sa-form-row">
+                    <div className="sa-field">
+                      <label htmlFor="det-adm-name">Admin Name *</label>
+                      <input id="det-adm-name" required value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} />
+                    </div>
+                    <div className="sa-field">
+                      <label htmlFor="det-adm-email">Work Email *</label>
+                      <input id="det-adm-email" type="email" required value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} />
+                    </div>
+                    <div className="sa-field">
+                      <label htmlFor="det-adm-phone">Official Phone</label>
+                      <input id="det-adm-phone" value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })} />
+                    </div>
+                    <div className="sa-field">
+                      <label htmlFor="det-adm-desig">Designation</label>
+                      <input id="det-adm-desig" value={adminForm.designation} onChange={(e) => setAdminForm({ ...adminForm, designation: e.target.value })} />
+                    </div>
+                  </div>
+                  <label className="sa-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(adminForm.isPrimaryAdmin)}
+                      onChange={(e) => setAdminForm({ ...adminForm, isPrimaryAdmin: e.target.checked })}
+                    />
+                    <span>Designate as Primary School Admin upon activation</span>
+                  </label>
+                  <button type="submit" className="sa-btn primary" disabled={govBusy}>
+                    {savingAdmin ? 'Issuing 48h Invite…' : 'Issue 48h Passwordless Invite'}
+                  </button>
+                </form>
+
+                {issuedInvite?.inviteUrl && (
+                  <div className="sa-banner ok" role="status" style={{ marginTop: 12, display: 'grid', gap: 6 }}>
+                    <strong>One-Time Invite Link Ready ({issuedInvite.email})</strong>
+                    <code className="sa-mono" style={{ wordBreak: 'break-all', fontSize: 12 }}>
+                      {issuedInvite.inviteUrl}
+                    </code>
+                    <div className="sa-actions">
+                      <button
+                        type="button"
+                        className="sa-btn"
+                        onClick={() => window.navigator.clipboard?.writeText(issuedInvite.inviteUrl)}
+                      >
+                        Copy Invite Link
+                      </button>
+                      <button type="button" className="sa-btn" onClick={() => setIssuedInvite(null)}>
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-            <form className="sa-form" onSubmit={handleAdminSubmit}>
-              <div className="sa-form-row">
-                <div className="sa-field">
-                  <label htmlFor="det-adm-name">Admin Name</label>
-                  <input id="det-adm-name" required value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} />
-                </div>
-                <div className="sa-field">
-                  <label htmlFor="det-adm-email">Email</label>
-                  <input id="det-adm-email" type="email" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} />
-                </div>
-                <div className="sa-field">
-                  <label htmlFor="det-adm-phone">Phone</label>
-                  <input id="det-adm-phone" value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })} />
-                </div>
-                <div className="sa-field">
-                  <label htmlFor="det-adm-pw">Temporary Password (replaced by invite in Phase 4)</label>
-                  <input id="det-adm-pw" type="password" required minLength={8} value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} />
+
+            <div className="sa-subcard">
+              <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>
+                  School Administrators ({govAdmins.length}) · Active: {activeAdminCount}
+                </h2>
+                <div className="sa-actions" style={{ alignItems: 'center' }}>
+                  <label htmlFor="gov-rec-method" className="sa-muted" style={{ fontSize: 12 }}>
+                    2FA Recovery Verification:
+                  </label>
+                  <select
+                    id="gov-rec-method"
+                    value={recoveryMethod}
+                    onChange={(e) => setRecoveryMethod(e.target.value)}
+                  >
+                    <option value="video_kyc_callback">Video KYC + Official Callback</option>
+                    <option value="signed_letterhead">Signed Letterhead Authorization</option>
+                    <option value="udise_principal_email">Official Principal Email + Phone Match</option>
+                  </select>
+                  <label className="sa-check" style={{ fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={revokePrevSessions}
+                      onChange={(e) => setRevokePrevSessions(e.target.checked)}
+                    />
+                    <span>Revoke old sessions on Primary Transfer</span>
+                  </label>
                 </div>
               </div>
-              <button type="submit" className="sa-btn" disabled={savingAdmin}>Add School Admin</button>
-            </form>
+
+              {activeAdminCount < 2 && (
+                <div className="sa-banner warn" role="status" style={{ marginBottom: 12 }}>
+                  Warning: Fewer than 2 active school admins exist ({activeAdminCount}). Invite a backup school administrator to prevent single-point lockout.
+                </div>
+              )}
+
+              <div className="sa-table-wrap">
+                <table className="sa-table">
+                  <thead>
+                    <tr>
+                      <th>Admin</th>
+                      <th>Contact</th>
+                      <th>Account Status</th>
+                      <th>2FA / Onboarding</th>
+                      <th>Governance Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {govAdmins.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="sa-muted">
+                          {loadingGovernance ? 'Loading admin governance…' : 'No school admins activated yet.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      govAdmins.map((a) => {
+                        const isPrimary = Number(primaryAdminId) === Number(a.id);
+                        return (
+                          <tr key={a.id}>
+                            <td>
+                              <strong>{a.name}</strong>{' '}
+                              {isPrimary && <span className="sa-badge ok">Primary</span>}
+                            </td>
+                            <td>
+                              <div>{a.email || a.phone || '—'}</div>
+                              {a.phone && a.email && <div className="sa-muted">{a.phone}</div>}
+                            </td>
+                            <td>
+                              <span className={`sa-badge ${a.is_active ? 'ok' : 'danger'}`}>
+                                {a.is_active ? 'active' : 'inactive'}
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`sa-badge ${a.totp_enabled ? 'ok' : 'warn'}`}>
+                                {a.totp_enabled ? 'TOTP Verified' : 'TOTP Setup Pending'}
+                              </span>
+                              {a.onboarding_status && (
+                                <div className="sa-muted" style={{ fontSize: 11.5 }}>{a.onboarding_status}</div>
+                              )}
+                            </td>
+                            <td>
+                              <div className="sa-actions">
+                                {a.is_active && !isPrimary && (
+                                  <button
+                                    type="button"
+                                    className="sa-btn"
+                                    disabled={govBusy}
+                                    onClick={() =>
+                                      setAdminConfirm({
+                                        kind: 'transfer_primary',
+                                        admin: a,
+                                        title: `Transfer Primary Admin to ${a.name}?`,
+                                        description: `Makes ${a.name} (${a.email || a.phone}) the Primary School Admin.${revokePrevSessions ? ' Active sessions of the previous Primary Admin will be revoked immediately.' : ''}`,
+                                        tone: 'primary',
+                                        defaultReason: 'Authorized primary administrator handover',
+                                      })
+                                    }
+                                  >
+                                    Make Primary
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="sa-btn danger"
+                                  disabled={govBusy}
+                                  onClick={() =>
+                                    setAdminConfirm({
+                                      kind: 'recover_2fa',
+                                      admin: a,
+                                      title: `Reset & Recover 2FA for ${a.name}?`,
+                                      description: `Resets TOTP 2FA using verification "${recoveryMethod}", revokes active sessions, and forces fresh TOTP enrollment on next login.`,
+                                      tone: 'danger',
+                                      defaultReason: 'Lost authenticator device verified manually',
+                                    })
+                                  }
+                                >
+                                  Recover 2FA
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="sa-two-col">
+              <div className="sa-subcard">
+                <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>
+                  Admin Invitations ({invitations.length})
+                </h2>
+                <div className="sa-table-wrap">
+                  <table className="sa-table">
+                    <thead>
+                      <tr>
+                        <th>Invitee</th>
+                        <th>Role</th>
+                        <th>Status / Expiry</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invitations.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="sa-muted">No invitations issued yet.</td>
+                        </tr>
+                      ) : (
+                        invitations.map((inv) => {
+                          const invStatus = inv.revoked_at
+                            ? 'revoked'
+                            : inv.consumed_at
+                              ? 'accepted'
+                              : new Date(inv.expires_at) <= new Date()
+                                ? 'expired'
+                                : 'pending';
+                          return (
+                            <tr key={inv.id}>
+                              <td>
+                                <strong>{inv.name}</strong>
+                                <div className="sa-muted">{inv.email}</div>
+                              </td>
+                              <td>
+                                {inv.designation || 'Admin'}
+                                {inv.is_primary_admin && (
+                                  <div className="sa-muted">Primary Designate</div>
+                                )}
+                              </td>
+                              <td>
+                                <span className={`sa-badge ${statusTone(invStatus)}`}>{invStatus}</span>
+                                <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                                  Exp: {formatDateTime(inv.expires_at)}
+                                </div>
+                              </td>
+                              <td>
+                                {invStatus === 'pending' ? (
+                                  <button
+                                    type="button"
+                                    className="sa-btn danger"
+                                    disabled={govBusy}
+                                    onClick={() =>
+                                      setAdminConfirm({
+                                        kind: 'revoke_invite',
+                                        invitation: inv,
+                                        title: `Revoke invitation for ${inv.email}?`,
+                                        description: 'The single-use invite token will stop working immediately.',
+                                        tone: 'danger',
+                                        defaultReason: 'Invitation superseded or cancelled',
+                                      })
+                                    }
+                                  >
+                                    Revoke
+                                  </button>
+                                ) : (
+                                  <span className="sa-muted">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="sa-subcard">
+                <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>
+                  2FA Recovery &amp; Primary Transfer Audit ({govLogs.length})
+                </h2>
+                <div className="sa-table-wrap">
+                  <table className="sa-table">
+                    <thead>
+                      <tr>
+                        <th>When</th>
+                        <th>Event</th>
+                        <th>Verification / Sessions</th>
+                        <th>Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {govLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="sa-muted">No recovery or transfer events logged yet.</td>
+                        </tr>
+                      ) : (
+                        govLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td>{formatDateTime(log.created_at)}</td>
+                            <td>
+                              <span className="sa-mono">{log.event_type}</span>
+                              <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                                By {log.performed_by_name || 'School Admin'}
+                                {log.from_user_name ? ` · From ${log.from_user_name}` : ''}
+                                {log.to_user_name ? ` → ${log.to_user_name}` : ''}
+                              </div>
+                            </td>
+                            <td>
+                              <div>{log.verification_method || '—'}</div>
+                              <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                                Revoked sessions: {log.revoked_sessions_count ?? 0}
+                              </div>
+                            </td>
+                            <td>{log.reason || '—'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {section === 'billing' && (
         <div className="sa-subcard">
@@ -1276,6 +1633,20 @@ export default function SchoolDetailPanel({
         minReasonLength={3}
         onConfirm={confirmLicenseAction}
         onCancel={() => setLicenseConfirm(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(adminConfirm)}
+        title={adminConfirm?.title || ''}
+        description={adminConfirm?.description || ''}
+        confirmLabel="Confirm & Audit Action"
+        tone={adminConfirm?.tone || 'primary'}
+        withReason
+        reasonLabel="Mandatory Audit Reason (min 5 chars)"
+        defaultReason={adminConfirm?.defaultReason || ''}
+        minReasonLength={5}
+        onConfirm={confirmAdminAction}
+        onCancel={() => setAdminConfirm(null)}
       />
     </div>
   );

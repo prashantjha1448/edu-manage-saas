@@ -1,6 +1,8 @@
 import { pool } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { generateTotpSecret } from '../../utils/totp.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
+import { createInviteInTx } from './platform.invitations.repository.js';
 
 export const CANONICAL_CHECK_TYPES = [
   'udise',
@@ -1051,21 +1053,35 @@ export const completeVerifiedApplicationStep3Tx = async ({
       [school.id]
     );
 
-    // Passwordless verified School Admin registration (nullable password_hash until Phase 4 48h TOTP invite acceptance)
+    // Passwordless verified School Admin registration + 48h single-use SHA-256 invitation
     const normalizedAdminEmail = adminEmail.toLowerCase();
     let adminUserId;
     const existingUser = await client.query(
-      `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
+      `SELECT id, totp_secret FROM users WHERE LOWER(email) = $1 LIMIT 1`,
       [normalizedAdminEmail]
     );
     if (existingUser.rows[0]) {
       adminUserId = existingUser.rows[0].id;
+      if (!existingUser.rows[0].totp_secret) {
+        await client.query(
+          `UPDATE users SET totp_secret = $2, must_setup_2fa = TRUE WHERE id = $1`,
+          [adminUserId, generateTotpSecret()]
+        );
+      }
     } else {
       const insertedUser = await client.query(
-        `INSERT INTO users (name, email, phone, password_hash, is_active)
-         VALUES ($1, $2, $3, NULL, TRUE)
+        `INSERT INTO users (
+           name, email, phone, password_hash, totp_secret, totp_enabled,
+           must_setup_2fa, onboarding_status, is_active
+         )
+         VALUES ($1, $2, $3, NULL, $4, FALSE, TRUE, 'invited', TRUE)
          RETURNING id`,
-        [adminName, normalizedAdminEmail, adminPhone || inq.contact_phone || null]
+        [
+          adminName,
+          normalizedAdminEmail,
+          adminPhone || inq.contact_phone || null,
+          generateTotpSecret(),
+        ]
       );
       adminUserId = insertedUser.rows[0].id;
     }
@@ -1076,6 +1092,23 @@ export const completeVerifiedApplicationStep3Tx = async ({
        ON CONFLICT (user_id, school_id, role) DO UPDATE SET is_active = TRUE`,
       [adminUserId, school.id]
     );
+
+    await client.query(
+      `UPDATE schools SET primary_admin_user_id = $2 WHERE id = $1`,
+      [school.id, adminUserId]
+    );
+
+    const { invitation, rawToken } = await createInviteInTx(client, {
+      schoolId: school.id,
+      invitedUserId: adminUserId,
+      name: adminName,
+      email: normalizedAdminEmail,
+      phone: adminPhone || inq.contact_phone || null,
+      designation: adminDesignation,
+      isPrimaryAdmin: true,
+      invitedByAdminId: platformAdminId,
+      ipAddress,
+    });
 
     const startExpr = startsAt ? '$3::timestamptz' : 'NOW()';
     const endExpr = endsAt ? '$4::timestamptz' : `NOW() + INTERVAL '365 days'`;
@@ -1196,6 +1229,8 @@ export const completeVerifiedApplicationStep3Tx = async ({
       school,
       site: siteRes.rows[0],
       license: licRes.rows[0],
+      invitation,
+      inviteToken: rawToken,
       admin: {
         userId: adminUserId,
         name: adminName,

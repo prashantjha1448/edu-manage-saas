@@ -85,11 +85,13 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const [customFlagName, setCustomFlagName] = useState('');
 
   const [adminTargetSchool, setAdminTargetSchool] = useState(null);
+  const [issuedInvite, setIssuedInvite] = useState(null);
   const [adminForm, setAdminForm] = useState({
     name: '',
     email: '',
     phone: '',
-    password: '',
+    designation: 'Principal / School Admin',
+    isPrimaryAdmin: false,
   });
 
   function openLicenseEditor(school) {
@@ -191,14 +193,41 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
     event.preventDefault();
     if (!adminTargetSchool) return;
     setBanner(null);
+    setIssuedInvite(null);
     try {
-      await createSchoolAdmin({
+      const result = await createSchoolAdmin({
         schoolId: adminTargetSchool.id,
-        ...compactObject(adminForm),
+        ...compactObject({
+          name: adminForm.name,
+          email: adminForm.email,
+          phone: adminForm.phone,
+          designation: adminForm.designation,
+        }),
+        isPrimaryAdmin: Boolean(adminForm.isPrimaryAdmin),
       }).unwrap();
-      setBanner({ type: 'ok', text: `Added school admin "${adminForm.name}" for ${adminTargetSchool.name}.` });
+      const baseWebUrl = import.meta.env.VITE_SCHOOL_WEB_URL || window.location.origin;
+      setIssuedInvite({
+        schoolName: adminTargetSchool.name,
+        email: adminForm.email,
+        inviteToken: result?.inviteToken || '',
+        inviteUrl: result?.inviteToken
+          ? `${baseWebUrl.replace(/\/$/, '')}/admin-invite/${result.inviteToken}`
+          : '',
+        expiresAt: result?.invitation?.expires_at || '',
+        warning: result?.warningFewerThanTwoAdmins,
+      });
+      setBanner({
+        type: 'ok',
+        text: `Issued 48h passwordless invitation for "${adminForm.name}" at ${adminTargetSchool.name}. No password was created on platform.`,
+      });
       setAdminTargetSchool(null);
-      setAdminForm({ name: '', email: '', phone: '', password: '' });
+      setAdminForm({
+        name: '',
+        email: '',
+        phone: '',
+        designation: 'Principal / School Admin',
+        isPrimaryAdmin: false,
+      });
     } catch (err) {
       setBanner({ type: 'error', text: formatApiError(err) });
     }
@@ -626,10 +655,43 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
         </form>
       )}
 
+      {issuedInvite && (
+        <div className="sa-card" role="status" style={{ display: 'grid', gap: 8 }}>
+          <strong>
+            One-Time Admin Invitation Ready — {issuedInvite.schoolName} ({issuedInvite.email})
+          </strong>
+          <p className="sa-muted" style={{ margin: 0, fontSize: 13 }}>
+            Share this single-use 48-hour link securely. Only its SHA-256 hash is stored in the database; the admin sets their own password and mandatory TOTP 2FA on first activation.
+          </p>
+          {issuedInvite.inviteUrl && (
+            <div className="sa-actions" style={{ alignItems: 'center' }}>
+              <code className="sa-mono" style={{ wordBreak: 'break-all', fontSize: 12 }}>
+                {issuedInvite.inviteUrl}
+              </code>
+              <button
+                type="button"
+                className="sa-btn"
+                onClick={() => window.navigator.clipboard?.writeText(issuedInvite.inviteUrl)}
+              >
+                Copy Link
+              </button>
+              <button type="button" className="sa-btn" onClick={() => setIssuedInvite(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {issuedInvite.warning && (
+            <div className="sa-banner warn">
+              Warning: Fewer than 2 active school admins exist for this school. Invite a backup administrator to avoid lockouts.
+            </div>
+          )}
+        </div>
+      )}
+
       {adminTargetSchool && (
         <form className="sa-card sa-form" onSubmit={handleCreateAdmin}>
           <h3 style={{ margin: 0, fontSize: 17 }}>
-            Add School Admin — {adminTargetSchool.name}
+            Invite School Admin (48h Single-Use Link) — {adminTargetSchool.name}
           </h3>
           <div className="sa-form-row">
             <div className="sa-field">
@@ -637,20 +699,28 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
               <input id="adm-name" required value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} />
             </div>
             <div className="sa-field">
-              <label htmlFor="adm-email">Email (optional if phone set)</label>
-              <input id="adm-email" type="email" value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} />
+              <label htmlFor="adm-email">Verified Work Email *</label>
+              <input id="adm-email" type="email" required value={adminForm.email} onChange={(e) => setAdminForm({ ...adminForm, email: e.target.value })} />
             </div>
             <div className="sa-field">
-              <label htmlFor="adm-phone">Phone (optional if email set)</label>
+              <label htmlFor="adm-phone">Official Phone (optional)</label>
               <input id="adm-phone" value={adminForm.phone} onChange={(e) => setAdminForm({ ...adminForm, phone: e.target.value })} />
             </div>
             <div className="sa-field">
-              <label htmlFor="adm-pw">Temporary Password (replaced by invite in Phase 4)</label>
-              <input id="adm-pw" type="password" required minLength={8} value={adminForm.password} onChange={(e) => setAdminForm({ ...adminForm, password: e.target.value })} />
+              <label htmlFor="adm-desig">Designation</label>
+              <input id="adm-desig" value={adminForm.designation} onChange={(e) => setAdminForm({ ...adminForm, designation: e.target.value })} />
             </div>
           </div>
+          <label className="sa-check">
+            <input
+              type="checkbox"
+              checked={Boolean(adminForm.isPrimaryAdmin)}
+              onChange={(e) => setAdminForm({ ...adminForm, isPrimaryAdmin: e.target.checked })}
+            />
+            <span>Designate as Primary School Admin</span>
+          </label>
           <div className="sa-actions">
-            <button type="submit" className="sa-btn primary" disabled={busy}>Create School Admin</button>
+            <button type="submit" className="sa-btn primary" disabled={busy}>Send 48h Admin Invitation</button>
             <button type="button" className="sa-btn" onClick={() => setAdminTargetSchool(null)} disabled={busy}>Cancel</button>
           </div>
         </form>

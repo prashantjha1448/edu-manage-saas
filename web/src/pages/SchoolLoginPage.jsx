@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Lock, School } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock, School, ShieldCheck } from 'lucide-react';
 import SeoHead from '../components/SeoHead.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTenant } from '../context/TenantContext.jsx';
@@ -9,12 +9,15 @@ export default function SchoolLoginPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { activeSite, resolveSchool } = useTenant();
-  const { login, isAuthenticated } = useAuth();
+  const { login, verifyAdmin2fa, isAuthenticated } = useAuth();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [schoolCode, setSchoolCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,10 +38,34 @@ export default function SchoolLoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      await login({
+      const result = await login({
         identifier,
         password,
         schoolCode: schoolCode || activeSite?.code,
+        expectedSchoolId: activeSite?.id,
+      });
+      if (result?.requires2fa) {
+        setMfaChallenge(result);
+        setTotpCode('');
+        return;
+      }
+      navigate('/portal', { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleVerify2fa(e) {
+    e.preventDefault();
+    if (!mfaChallenge) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      await verifyAdmin2fa({
+        mfaToken: mfaChallenge.mfaToken,
+        totpCode,
         expectedSchoolId: activeSite?.id,
       });
       navigate('/portal', { replace: true });
@@ -64,17 +91,25 @@ export default function SchoolLoginPage() {
           >
             {activeSite?.logo_url ? (
               <img src={activeSite.logo_url} alt={`${activeSite.name} logo`} />
+            ) : mfaChallenge ? (
+              <ShieldCheck size={24} aria-hidden="true" />
             ) : (
               <School size={24} aria-hidden="true" />
             )}
           </div>
           <h1 style={{ fontSize: '1.35rem', margin: 0 }}>
-            {activeSite ? activeSite.name : 'School Portal Login'}
+            {mfaChallenge
+              ? 'Two-Factor Authentication Required'
+              : activeSite
+                ? activeSite.name
+                : 'School Portal Login'}
           </h1>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: '0.35rem 0 0' }}>
-            {activeSite
-              ? `Sign in to ${activeSite.name} (${activeSite.code})`
-              : 'Sign in with your school-issued Email, Phone, Employee ID, or Scholar ID'}
+            {mfaChallenge
+              ? `Verify your authenticator app for ${mfaChallenge.user?.name || mfaChallenge.user?.email || 'School Admin'}`
+              : activeSite
+                ? `Sign in to ${activeSite.name} (${activeSite.code})`
+                : 'Sign in with your school-issued Email, Phone, Employee ID, or Scholar ID'}
           </p>
         </div>
 
@@ -84,7 +119,83 @@ export default function SchoolLoginPage() {
           </div>
         )}
 
-        <form className="form-stack" onSubmit={handleSubmit}>
+        {mfaChallenge ? (
+          <form className="form-stack" onSubmit={handleVerify2fa}>
+            {mfaChallenge.setupRequired && mfaChallenge.manualSecret && (
+              <div
+                style={{
+                  border: '1px solid var(--border-color, #d4d4d8)',
+                  borderRadius: 10,
+                  padding: '0.9rem',
+                  fontSize: '0.86rem',
+                  display: 'grid',
+                  gap: '0.5rem',
+                }}
+              >
+                <strong>Set Up Mandatory TOTP Authenticator</strong>
+                <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+                  Add this account in Google Authenticator, 1Password, or Microsoft Authenticator using the manual setup key below, then enter the 6-digit code.
+                </p>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <code style={{ fontWeight: 700, letterSpacing: '0.06em', wordBreak: 'break-all' }}>
+                    {mfaChallenge.manualSecret}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      window.navigator.clipboard?.writeText(mfaChallenge.manualSecret);
+                      setCopiedSecret(true);
+                    }}
+                  >
+                    {copiedSecret ? 'Copied' : 'Copy Key'}
+                  </button>
+                </div>
+                {mfaChallenge.otpauthUri && (
+                  <a href={mfaChallenge.otpauthUri} style={{ fontSize: '0.82rem', wordBreak: 'break-all' }}>
+                    Open in Authenticator App
+                  </a>
+                )}
+              </div>
+            )}
+
+            <div className="field">
+              <label htmlFor="login-totp">6-Digit Authenticator Code</label>
+              <input
+                id="login-totp"
+                name="totpCode"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="\d{6}"
+                maxLength={6}
+                required
+                placeholder="000000"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+            </div>
+
+            <button type="submit" className="btn btn-primary" disabled={submitting || totpCode.length !== 6}>
+              <ShieldCheck size={16} aria-hidden="true" />
+              {submitting ? 'Verifying…' : 'Verify & Open Portal'}
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={submitting}
+              onClick={() => {
+                setMfaChallenge(null);
+                setTotpCode('');
+                setError('');
+              }}
+            >
+              Back to Password Sign-In
+            </button>
+          </form>
+        ) : (
+          <form className="form-stack" onSubmit={handleSubmit}>
           <div className="field">
             <label htmlFor="login-identifier">Email, Phone, Employee ID, or Scholar ID</label>
             <input
@@ -148,16 +259,20 @@ export default function SchoolLoginPage() {
             <Lock size={16} aria-hidden="true" />
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
-        </form>
+          </form>
+        )}
 
-        {activeSite && (
-          <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+        <div style={{ marginTop: '1.25rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', gap: 12, flexWrap: 'wrap' }}>
+          {activeSite ? (
             <Link to={`/s/${activeSite.slug}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <ArrowLeft size={14} aria-hidden="true" />
               Back to School Site
             </Link>
-          </div>
-        )}
+          ) : (
+            <span />
+          )}
+          <Link to="/reset-password">Forgot Password?</Link>
+        </div>
       </main>
     </div>
   );

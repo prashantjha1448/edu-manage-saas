@@ -1,5 +1,6 @@
 import fs from 'fs';
 import {
+  adminUserParamSchema,
   applicationCheckParamSchema,
   completeApplicationSchema,
   createApplicationSchema,
@@ -14,6 +15,7 @@ import {
   documentUploadSignatureSchema,
   globalSearchQuerySchema,
   inquiryParamSchema,
+  inviteParamSchema,
   licenseLifecycleSchema,
   listErrorsQuerySchema,
   listInquiriesQuerySchema,
@@ -24,14 +26,17 @@ import {
   platformVerify2faSchema,
   provisionInquirySchema,
   recordPurchaseSchema,
+  recoverAdmin2faSchema,
   registerPrivateDocumentSchema,
   reviewDocumentSchema,
+  revokeInviteSchema,
   schoolCheckParamSchema,
   schoolModuleOverrideSchema,
   schoolModuleParamSchema,
   schoolParamSchema,
   supportViewQuerySchema,
   ticketParamSchema,
+  transferPrimaryAdminSchema,
   updateAccountManagerSchema,
   updateApplicationSchema,
   updateInquiryStatusSchema,
@@ -61,6 +66,7 @@ import {
   getPlatformAnalyticsOverview,
   getPrivateDocumentSignedUrl,
   getRenewalRemindersOverview,
+  getSchoolAdminGovernance,
   getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
   getSchoolLicenseHistory,
@@ -83,14 +89,17 @@ import {
   overrideSchoolModule,
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
+  recoverSchoolAdmin2fa,
   refreshPlatformSession,
   registerPrivateDocument,
   resolvePrivateDocumentDownload,
   reviewPrivateDocument,
+  revokeSchoolAdminInvite,
   saveCentralModule,
   searchPlatform,
   snapshotSchoolUsage,
   submitSchoolInquiry,
+  transferPrimaryAdmin,
   transitionVerificationStatus,
   updateLicenseStatus,
   updateOnboardingApplication,
@@ -196,8 +205,8 @@ export const createInquiry = async (req, res) => {
 };
 
 export const getInquiries = async (req, res) => {
-  const { status } = listInquiriesQuerySchema.parse(req.query);
-  const data = await listSchoolInquiries({ status });
+  const query = listInquiriesQuerySchema.parse(req.query);
+  const data = await listSchoolInquiries(query);
   res.status(200).json({ success: true, data });
 };
 
@@ -334,6 +343,50 @@ export const postSchoolAdmin = async (req, res) => {
     ipAddress: req.ip,
   });
   res.status(201).json({ success: true, data });
+};
+
+export const getSchoolGovernance = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const data = await getSchoolAdminGovernance(schoolId);
+  res.status(200).json({ success: true, data });
+};
+
+export const deleteSchoolAdminInvite = async (req, res) => {
+  const { schoolId, invitationId } = inviteParamSchema.parse(req.params);
+  const body = revokeInviteSchema.parse(req.body || {});
+  const data = await revokeSchoolAdminInvite({
+    schoolId,
+    invitationId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postTransferPrimaryAdmin = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = transferPrimaryAdminSchema.parse(req.body);
+  const data = await transferPrimaryAdmin({
+    schoolId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postRecoverAdmin2fa = async (req, res) => {
+  const { schoolId, userId } = adminUserParamSchema.parse(req.params);
+  const body = recoverAdmin2faSchema.parse(req.body);
+  const data = await recoverSchoolAdmin2fa({
+    schoolId,
+    userId,
+    ...body,
+    platformAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
 };
 
 export const getPlatformSchools = async (_req, res) => {

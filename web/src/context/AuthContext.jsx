@@ -49,17 +49,7 @@ export function AuthProvider({ children }) {
     hydrateSession();
   }, [clearSession, hydrateSession]);
 
-  const login = useCallback(async ({ identifier, password, schoolCode, expectedSchoolId }) => {
-    const res = await apiRequest('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        identifier: identifier.trim(),
-        password,
-        ...(schoolCode ? { schoolCode: schoolCode.trim() } : {}),
-      }),
-    });
-
-    const data = res?.data;
+  const finalizeSession = useCallback(async (data, expectedSchoolId) => {
     const serverRoles = data?.roles || [];
 
     // Strict school tenant isolation check when logging in from a specific school portal
@@ -93,6 +83,46 @@ export function AuthProvider({ children }) {
     return data;
   }, []);
 
+  const login = useCallback(
+    async ({ identifier, password, schoolCode, expectedSchoolId }) => {
+      const res = await apiRequest('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+          ...(schoolCode ? { schoolCode: schoolCode.trim() } : {}),
+        }),
+      });
+
+      const data = res?.data;
+      if (data?.requires2fa) {
+        return data;
+      }
+
+      return finalizeSession(data, expectedSchoolId);
+    },
+    [finalizeSession]
+  );
+
+  const verifyAdmin2fa = useCallback(
+    async ({ mfaToken, totpCode, expectedSchoolId }) => {
+      const res = await apiRequest('/auth/admin/verify-2fa', {
+        method: 'POST',
+        body: JSON.stringify({
+          mfaToken,
+          totpCode: totpCode.trim(),
+        }),
+      });
+      return finalizeSession(res?.data, expectedSchoolId);
+    },
+    [finalizeSession]
+  );
+
+  const completeInviteSession = useCallback(
+    async (data) => finalizeSession(data, null),
+    [finalizeSession]
+  );
+
   const logout = useCallback(async () => {
     await apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
     clearSession();
@@ -123,6 +153,8 @@ export function AuthProvider({ children }) {
         loading,
         isAuthenticated: Boolean(user && activeSchoolId),
         login,
+        verifyAdmin2fa,
+        completeInviteSession,
         logout,
         selectSchoolRole,
       }}

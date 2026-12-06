@@ -2,6 +2,17 @@ import { z } from 'zod';
 
 const isoDateTime = z.string().datetime({ offset: true });
 
+const optionalNullableEmail = z
+  .union([z.string().trim().email().max(150), z.literal('')])
+  .optional()
+  .transform((v) => (v === '' ? null : v));
+
+const optionalNullableString = (maxLen) =>
+  z
+    .union([z.string().trim().max(maxLen), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v));
+
 export const platformLoginSchema = z.object({
   email: z.string().trim().email('Valid email is required'),
   password: z.string().min(1, 'Password is required'),
@@ -80,7 +91,7 @@ export const provisionInquirySchema = z.object({
   adminName: z.string().trim().min(2).max(120).optional(),
   adminEmail: z.string().trim().email().optional(),
   adminPhone: z.string().trim().min(10).max(20).optional(),
-  adminPassword: z.string().min(8, 'Temporary password must be at least 8 characters').max(72),
+  adminDesignation: z.string().trim().min(2).max(80).default('Principal / School Admin'),
   primaryColor: z
     .string()
     .trim()
@@ -115,27 +126,46 @@ export const createPlatformSchoolSchema = z
       .optional()
       .transform((v) => (v === '' ? null : v)),
     adminName: z.string().trim().min(2).max(120),
-    adminEmail: z.string().trim().email().optional(),
+    adminEmail: z.string().trim().email(),
     adminPhone: z.string().trim().min(10).max(20).optional(),
-    adminPassword: z.string().min(8).max(72),
+    adminDesignation: z.string().trim().min(2).max(80).default('Principal / School Admin'),
     planCode: z.string().trim().min(2).max(40).default('starter'),
     startsAt: isoDateTime.optional(),
     endsAt: isoDateTime.optional(),
-  })
-  .refine((d) => Boolean(d.adminEmail || d.adminPhone), {
-    message: 'Either adminEmail or adminPhone is required',
   });
 
-export const createSchoolAdminSchema = z
-  .object({
-    name: z.string().trim().min(2).max(120),
-    email: z.string().trim().email().optional(),
-    phone: z.string().trim().min(10).max(20).optional(),
-    password: z.string().min(8).max(72),
-  })
-  .refine((d) => Boolean(d.email || d.phone), {
-    message: 'Either email or phone is required',
-  });
+export const createSchoolAdminSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email(),
+  phone: optionalNullableString(20),
+  designation: z.string().trim().min(2).max(80).default('School Administrator'),
+  isPrimaryAdmin: z.boolean().default(false),
+});
+
+export const inviteParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  invitationId: z.coerce.number().int().positive(),
+});
+
+export const adminUserParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  userId: z.coerce.number().int().positive(),
+});
+
+export const revokeInviteSchema = z.object({
+  reason: z.string().trim().min(3).max(500).default('Revoked by platform administrator'),
+});
+
+export const transferPrimaryAdminSchema = z.object({
+  toUserId: z.coerce.number().int().positive(),
+  revokePreviousAdminSessions: z.boolean().default(true),
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
+
+export const recoverAdmin2faSchema = z.object({
+  verificationMethod: z.string().trim().min(3).max(80),
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
 
 export const upsertLicenseSchema = z.object({
   planCode: z.string().trim().min(2).max(40).default('starter'),
@@ -251,17 +281,6 @@ export const globalSearchQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(20).default(8),
 });
-
-const optionalNullableEmail = z
-  .union([z.string().trim().email().max(150), z.literal('')])
-  .optional()
-  .transform((v) => (v === '' ? null : v));
-
-const optionalNullableString = (maxLen) =>
-  z
-    .union([z.string().trim().max(maxLen), z.literal('')])
-    .optional()
-    .transform((v) => (v === '' ? null : v));
 
 export const updatePlatformSchoolSchema = z.object({
   name: z.string().trim().min(2).max(150).optional(),

@@ -6,6 +6,8 @@ import { TenantProvider, useTenant } from './context/TenantContext.jsx';
 const PortalPage = lazy(() => import('./pages/PortalPage.jsx'));
 const SchoolLandingPage = lazy(() => import('./pages/SchoolLandingPage.jsx'));
 const SchoolLoginPage = lazy(() => import('./pages/SchoolLoginPage.jsx'));
+const AdminInvitePage = lazy(() => import('./pages/AdminInvitePage.jsx'));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage.jsx'));
 
 function HomeSwitch() {
   const { activeSite } = useTenant();
@@ -32,6 +34,8 @@ export default function App() {
               <Route path="/s/:slug" element={<SchoolLandingPage />} />
               <Route path="/s/:slug/login" element={<SchoolLoginPage />} />
               <Route path="/login" element={<SchoolLoginPage />} />
+              <Route path="/admin-invite/:token" element={<AdminInvitePage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/portal" element={<PortalPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

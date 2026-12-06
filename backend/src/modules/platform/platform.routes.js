@@ -3,6 +3,7 @@ import { authenticatePlatformAdmin } from '../../middlewares/platformAuth.middle
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   createInquiry,
+  deleteSchoolAdminInvite,
   getAnalyticsOverview,
   getApplicationDetails,
   getAuditedSupportView,
@@ -22,6 +23,7 @@ import {
   getSchoolAuditLogs,
   getSchoolDetails,
   getSchoolExport,
+  getSchoolGovernance,
   getSchoolPurchases,
   getSupportAccessLogs,
   getTickets,
@@ -50,11 +52,13 @@ import {
   postPlatformSchool,
   postPrivateDocumentSignature,
   postPrivateDocumentUpload,
+  postRecoverAdmin2fa,
   postRegisterPrivateDocument,
   postSchoolAdmin,
   postSchoolLicenseLifecycle,
   postSchoolPurchase,
   postTicket,
+  postTransferPrimaryAdmin,
   postUsageSnapshot,
   provisionInquiry,
   putCentralModule,
@@ -153,7 +157,12 @@ router.patch(
 router.patch('/schools/:schoolId/account-manager', patchSchoolAccountManager);
 router.get('/schools/:schoolId/audit-logs', getSchoolAuditLogs);
 router.get('/schools/:schoolId/export', getSchoolExport);
+router.get('/schools/:schoolId/admins/governance', getSchoolGovernance);
 router.post('/schools/:schoolId/admins', postSchoolAdmin);
+router.post('/schools/:schoolId/admins/invite', postSchoolAdmin);
+router.delete('/schools/:schoolId/admins/invites/:invitationId', deleteSchoolAdminInvite);
+router.post('/schools/:schoolId/admins/transfer-primary', postTransferPrimaryAdmin);
+router.post('/schools/:schoolId/admins/:userId/recover-2fa', postRecoverAdmin2fa);
 router.put('/schools/:schoolId/license', putSchoolLicense);
 router.patch('/schools/:schoolId/license/status', patchLicenseStatus);
 router.post('/schools/:schoolId/license/lifecycle', postSchoolLicenseLifecycle);

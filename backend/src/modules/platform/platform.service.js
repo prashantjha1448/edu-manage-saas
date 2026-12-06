@@ -87,8 +87,14 @@ import {
   updateSubscriptionPlanTx,
   upsertModuleRegistryEntryTx,
 } from './platform.licensing.repository.js';
+import {
+  findSchoolAdminGovernanceOverview,
+  issueSchoolAdminInviteTx,
+  recoverSchoolAdmin2faTx,
+  revokeSchoolAdminInviteTx,
+  transferPrimaryAdminTx,
+} from './platform.invitations.repository.js';
 
-const BCRYPT_ROUNDS = 10;
 const PLATFORM_REFRESH_TTL_MS = 12 * 60 * 60 * 1000;
 
 const hashToken = (token) =>
@@ -153,6 +159,11 @@ const defaultDeps = {
   findSchoolLicenseHistory,
   findRenewalRemindersOverview,
   dispatchDueRenewalRemindersTx,
+  findSchoolAdminGovernanceOverview,
+  issueSchoolAdminInviteTx,
+  revokeSchoolAdminInviteTx,
+  transferPrimaryAdminTx,
+  recoverSchoolAdmin2faTx,
   invalidateCache,
   loginLockout,
 };
@@ -350,7 +361,6 @@ export const markInquiryStatus = async (params, deps = defaultDeps) =>
   deps.updateSchoolInquiryStatus(params);
 
 export const provisionSchoolFromInquiry = async (params, deps = defaultDeps) => {
-  const passwordHash = await bcrypt.hash(params.adminPassword, BCRYPT_ROUNDS);
   return deps.provisionSchoolFromInquiryTx({
     inquiryId: params.inquiryId,
     schoolCode: params.schoolCode,
@@ -359,7 +369,7 @@ export const provisionSchoolFromInquiry = async (params, deps = defaultDeps) => 
     adminNameOverride: params.adminName ?? null,
     adminEmailOverride: params.adminEmail ? normalizeEmail(params.adminEmail) : null,
     adminPhoneOverride: params.adminPhone ? normalizePhone(params.adminPhone) : null,
-    passwordHash,
+    adminDesignation: params.adminDesignation || 'Principal / School Admin',
     primaryColor: params.primaryColor,
     planCode: params.planCode || 'starter',
     reviewNotes: params.reviewNotes ?? null,
@@ -371,7 +381,6 @@ export const provisionSchoolFromInquiry = async (params, deps = defaultDeps) => 
 export const listPlans = async (deps = defaultDeps) => deps.findActivePlans();
 
 export const createSchoolForPlatform = async (params, deps = defaultDeps) => {
-  const passwordHash = await bcrypt.hash(params.adminPassword, BCRYPT_ROUNDS);
   if (params.startsAt && params.endsAt && new Date(params.endsAt) <= new Date(params.startsAt)) {
     throw new ApiError(400, 'endsAt must be after startsAt');
   }
@@ -386,7 +395,7 @@ export const createSchoolForPlatform = async (params, deps = defaultDeps) => {
     adminName: params.adminName.trim(),
     adminEmail: params.adminEmail ? normalizeEmail(params.adminEmail) : null,
     adminPhone: params.adminPhone ? normalizePhone(params.adminPhone) : null,
-    passwordHash,
+    adminDesignation: params.adminDesignation || 'Principal / School Admin',
     planCode: params.planCode,
     startsAt: params.startsAt ?? null,
     endsAt: params.endsAt ?? null,
@@ -396,13 +405,13 @@ export const createSchoolForPlatform = async (params, deps = defaultDeps) => {
 };
 
 export const createAdminForSchool = async (params, deps = defaultDeps) => {
-  const passwordHash = await bcrypt.hash(params.password, BCRYPT_ROUNDS);
-  return deps.addSchoolAdminForPlatformTx({
+  return deps.issueSchoolAdminInviteTx({
     schoolId: params.schoolId,
     name: params.name.trim(),
-    email: params.email ? normalizeEmail(params.email) : null,
+    email: normalizeEmail(params.email),
     phone: params.phone ? normalizePhone(params.phone) : null,
-    passwordHash,
+    designation: params.designation || 'School Administrator',
+    isPrimaryAdmin: Boolean(params.isPrimaryAdmin),
     platformAdminId: params.platformAdminId,
     ipAddress: params.ipAddress,
   });
@@ -788,3 +797,15 @@ export const getRenewalRemindersOverview = async (deps = defaultDeps) =>
 
 export const dispatchRenewalReminders = async (params, deps = defaultDeps) =>
   deps.dispatchDueRenewalRemindersTx(params);
+
+export const getSchoolAdminGovernance = async (schoolId, deps = defaultDeps) =>
+  deps.findSchoolAdminGovernanceOverview(schoolId);
+
+export const revokeSchoolAdminInvite = async (params, deps = defaultDeps) =>
+  deps.revokeSchoolAdminInviteTx(params);
+
+export const transferPrimaryAdmin = async (params, deps = defaultDeps) =>
+  deps.transferPrimaryAdminTx(params);
+
+export const recoverSchoolAdmin2fa = async (params, deps = defaultDeps) =>
+  deps.recoverSchoolAdmin2faTx(params);

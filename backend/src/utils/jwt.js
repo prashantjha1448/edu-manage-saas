@@ -4,6 +4,7 @@ import { ApiError } from './ApiError.js';
 
 export const SCHOOL_ACCESS_AUDIENCE = 'school-user';
 export const SCHOOL_REFRESH_AUDIENCE = 'school-user-refresh';
+export const SCHOOL_ADMIN_MFA_AUDIENCE = 'school-admin-mfa';
 export const MOBILE_2FA_AUDIENCE = 'mobile-2fa';
 export const PLATFORM_ACCESS_AUDIENCE = 'platform-admin';
 export const PLATFORM_MFA_AUDIENCE = 'platform-admin-mfa';
@@ -68,6 +69,24 @@ export const verifyMobile2faToken = (token) => {
     });
   } catch {
     throw new ApiError(401, 'Invalid or expired mobile 2FA challenge token');
+  }
+};
+
+export const signSchoolAdminMfaToken = (payload) => {
+  return jwt.sign(payload, getSecret('JWT_ACCESS_SECRET'), {
+    expiresIn: '5m',
+    audience: SCHOOL_ADMIN_MFA_AUDIENCE,
+    jwtid: crypto.randomUUID(),
+  });
+};
+
+export const verifySchoolAdminMfaToken = (token) => {
+  try {
+    return jwt.verify(token, getSecret('JWT_ACCESS_SECRET'), {
+      audience: SCHOOL_ADMIN_MFA_AUDIENCE,
+    });
+  } catch {
+    throw new ApiError(401, 'Invalid or expired admin 2FA challenge token');
   }
 };
 

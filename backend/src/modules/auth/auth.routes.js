@@ -2,13 +2,18 @@ import { Router } from 'express';
 import { authenticate } from '../../middlewares/auth.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
+  getAdminInvite,
   login,
   logout,
   me,
   meContexts,
   mobileLogin,
   mobileVerify2fa,
+  postAcceptAdminInvite,
+  postPasswordResetConfirm,
+  postPasswordResetRequest,
   refresh,
+  verifyAdmin2fa,
 } from './auth.controller.js';
 
 const router = Router();
@@ -21,6 +26,11 @@ const loginRateLimiter = createRateLimiter({
 });
 
 router.post('/login', loginRateLimiter, login);
+router.post('/admin/verify-2fa', loginRateLimiter, verifyAdmin2fa);
+router.get('/admin-invite/:token', loginRateLimiter, getAdminInvite);
+router.post('/admin-invite/accept', loginRateLimiter, postAcceptAdminInvite);
+router.post('/password-reset/request', loginRateLimiter, postPasswordResetRequest);
+router.post('/password-reset/confirm', loginRateLimiter, postPasswordResetConfirm);
 router.post('/mobile/login', loginRateLimiter, mobileLogin);
 router.post('/mobile/verify-2fa', loginRateLimiter, mobileVerify2fa);
 router.post('/refresh', refresh);

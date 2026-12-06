@@ -118,6 +118,7 @@ export default function CreateSchoolWizard({
   const [step, setStep] = useState(initialInquiryId ? 2 : 1);
   const [banner, setBanner] = useState(null);
   const [statusConfirm, setStatusConfirm] = useState(null);
+  const [provisionedResult, setProvisionedResult] = useState(null);
 
   const { data: platformAdmins = [] } = useGetPlatformAdminsQuery();
   const {
@@ -268,13 +269,11 @@ export default function CreateSchoolWizard({
         }),
       }).unwrap();
 
+      setProvisionedResult(result);
       setBanner({
         type: 'ok',
-        text: `Provisioned "${result.school.name}" (${result.school.code}) with verified license & passwordless admin setup.`,
+        text: `Provisioned "${result.school.name}" (${result.school.code}) with verified license & 48h passwordless admin invitation.`,
       });
-      if (onCompleted) {
-        onCompleted(result.school.id);
-      }
     } catch (err) {
       setBanner({ type: 'error', text: formatApiError(err) });
     }
@@ -809,10 +808,45 @@ export default function CreateSchoolWizard({
               </div>
 
               <div className="sa-actions">
-                <button type="submit" className="sa-btn primary" disabled={busy || alreadyActive}>
+                <button type="submit" className="sa-btn primary" disabled={busy || alreadyActive || Boolean(provisionedResult)}>
                   Provision Verified School &amp; License
                 </button>
               </div>
+              {provisionedResult?.inviteToken && (
+                <div className="sa-subcard" role="status" style={{ display: 'grid', gap: 8 }}>
+                  <strong>One-Time 48h School Admin Invitation Issued</strong>
+                  <p className="sa-muted" style={{ margin: 0, fontSize: 13 }}>
+                    Copy this single-use onboarding link and deliver it to {provisionedResult.invitation?.email}. The admin will set their own password and mandatory TOTP 2FA on first activation.
+                  </p>
+                  {(() => {
+                    const baseWebUrl = import.meta.env.VITE_SCHOOL_WEB_URL || window.location.origin;
+                    const inviteUrl = `${baseWebUrl.replace(/\/$/, '')}/admin-invite/${provisionedResult.inviteToken}`;
+                    return (
+                      <div className="sa-actions" style={{ alignItems: 'center' }}>
+                        <code className="sa-mono" style={{ wordBreak: 'break-all', fontSize: 12 }}>
+                          {inviteUrl}
+                        </code>
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          onClick={() => window.navigator.clipboard?.writeText(inviteUrl)}
+                        >
+                          Copy Link
+                        </button>
+                        {onCompleted && (
+                          <button
+                            type="button"
+                            className="sa-btn primary"
+                            onClick={() => onCompleted(provisionedResult.school.id)}
+                          >
+                            Open School Profile
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </>
           )}
         </form>

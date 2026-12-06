@@ -50,11 +50,26 @@ import {
 import { computeVerificationReadiness } from '../src/modules/platform/platform.onboarding.repository.js';
 import { computeDueReminderWindow } from '../src/modules/platform/platform.licensing.repository.js';
 import {
+  generateCryptographicInviteToken,
+  hashSha256Token,
+} from '../src/modules/platform/platform.invitations.repository.js';
+import {
+  acceptAdminInvite,
+  confirmSelfPasswordReset,
+  inspectAdminInviteToken,
+  loginWithPassword,
+  requestSelfPasswordReset,
+  verifySchoolAdminWeb2fa,
+} from '../src/modules/auth/auth.service.js';
+import {
   completeApplicationSchema,
   createApplicationSchema,
   createPlanSchema,
+  createPlatformSchoolSchema,
+  createSchoolAdminSchema,
   globalSearchQuerySchema,
   licenseLifecycleSchema,
+  provisionInquirySchema,
   registerPrivateDocumentSchema,
   updatePlatformSchoolSchema,
 } from '../src/modules/platform/platform.schema.js';
@@ -69,7 +84,7 @@ import {
   verifyAccessToken,
   verifyPlatformAccessToken,
 } from '../src/utils/jwt.js';
-import { generateTotpCode, generateTotpSecret } from '../src/utils/totp.js';
+import { generateTotpCode, generateTotpSecret, verifyTotpCode } from '../src/utils/totp.js';
 
 describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support', () => {
   let server;
@@ -384,7 +399,6 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
         inquiryId: 5,
         schoolCode: 'SPS-PUNE',
         slug: 'sunrise-pune',
-        adminPassword: 'TempSchoolPass@2026',
         reviewerPlatformAdminId: 7,
       },
       {
@@ -957,6 +971,53 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
           )
         );
         await client.query('ROLLBACK TO SAVEPOINT sp_dup_reminder');
+
+        // Phase 4 live constraint verification on 034 inside same rolled-back transaction
+        const sql034 = fs.readFileSync(
+          new URL('../src/sql/034_admin_invitations_and_transfer.sql', import.meta.url),
+          'utf8'
+        );
+        await client.query(sql034);
+
+        const adminRes = await client.query(
+          `INSERT INTO users (name, email, phone, password_hash, must_setup_2fa, onboarding_status)
+           VALUES ('Live Invite Admin', 'live-invite@tmp.example', '9800001111', NULL, TRUE, 'invited')
+           RETURNING id`
+        );
+        const invitedAdminId = adminRes.rows[0].id;
+        await client.query(
+          `UPDATE schools SET primary_admin_user_id = $1 WHERE id = $2`,
+          [invitedAdminId, schoolId]
+        );
+
+        const tokPair = generateCryptographicInviteToken();
+        await client.query(
+          `INSERT INTO school_admin_invitations (
+             school_id, invited_user_id, name, email, designation, is_primary_admin, token_hash, expires_at, invited_by_admin_id
+           )
+           VALUES ($1, $2, 'Live Invite Admin', 'live-invite@tmp.example', 'Principal', TRUE, $3, $4, $5)`,
+          [schoolId, invitedAdminId, tokPair.tokenHash, tokPair.expiresAt, paId]
+        );
+
+        await client.query('SAVEPOINT sp_dup_invite_hash');
+        await assert.rejects(() =>
+          client.query(
+            `INSERT INTO school_admin_invitations (
+               school_id, name, email, token_hash, expires_at
+             )
+             VALUES ($1, 'Dup Hash', 'dup@tmp.example', $2, $3)`,
+            [schoolId, tokPair.tokenHash, tokPair.expiresAt]
+          )
+        );
+        await client.query('ROLLBACK TO SAVEPOINT sp_dup_invite_hash');
+
+        await client.query(
+          `INSERT INTO admin_recovery_and_transfer_logs (
+             school_id, event_type, performed_by_platform_admin_id, to_user_id, verification_method, revoked_sessions_count, reason
+           )
+           VALUES ($1, '2fa_recovery_approved', $2, $3, 'video_kyc_callback', 2, 'Rolled-back 034 verification')`,
+          [schoolId, paId, invitedAdminId]
+        );
       } finally {
         await client.query('ROLLBACK');
         client.release();
@@ -1160,5 +1221,231 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       reason: 'Upgraded school campus plan',
     });
     assert.equal(parsedLifecycle.action, 'upgraded');
+  });
+
+  it('enforces Phase 4 passwordless invite tokens, mandatory school admin 2FA, reset, transfer & isolation', async () => {
+    // 1. Zod schemas strip/forbid Super Admin setting school admin passwords
+    const parsedAdminInvite = createSchoolAdminSchema.parse({
+      name: 'New Principal',
+      email: 'principal@school.edu.in',
+      password: 'ShouldNeverBeAccepted',
+    });
+    assert.equal(parsedAdminInvite.password, undefined);
+
+    const parsedSchoolCreate = createPlatformSchoolSchema.parse({
+      schoolName: 'Sunrise Academy',
+      schoolCode: 'SUNRISE-01',
+      slug: 'sunrise-academy',
+      adminName: 'Admin One',
+      adminEmail: 'admin1@sunrise.edu.in',
+      adminPassword: 'ShouldNotPassThrough',
+    });
+    assert.equal(parsedSchoolCreate.adminPassword, undefined);
+
+    const parsedProv = provisionInquirySchema.parse({
+      schoolCode: 'SUN-01',
+      slug: 'sun-01',
+      adminPassword: 'ShouldNotPassThrough',
+    });
+    assert.equal(parsedProv.adminPassword, undefined);
+
+    // 2. Cryptographic 48h invite tokens store only SHA-256 hash
+    const generated = generateCryptographicInviteToken();
+    assert.equal(generated.rawToken.length, 64);
+    assert.equal(generated.tokenHash, hashSha256Token(generated.rawToken));
+    assert.notEqual(generated.tokenHash, generated.rawToken);
+    const ttlHours = (generated.expiresAt.getTime() - Date.now()) / (60 * 60 * 1000);
+    assert.ok(ttlHours > 47.9 && ttlHours <= 48.1);
+
+    // 3. Expired, revoked, and consumed invite rejection + valid TOTP activation
+    await assert.rejects(
+      () =>
+        inspectAdminInviteToken(generated.rawToken, {
+          findActiveInvitationByHash: async () => ({
+            id: 1,
+            expires_at: new Date(Date.now() - 1000).toISOString(),
+            revoked_at: null,
+            consumed_at: null,
+          }),
+        }),
+      { statusCode: 410 }
+    );
+    await assert.rejects(
+      () =>
+        inspectAdminInviteToken(generated.rawToken, {
+          findActiveInvitationByHash: async () => ({
+            id: 1,
+            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            revoked_at: new Date().toISOString(),
+            consumed_at: null,
+          }),
+        }),
+      { statusCode: 410 }
+    );
+    await assert.rejects(
+      () =>
+        inspectAdminInviteToken(generated.rawToken, {
+          findActiveInvitationByHash: async () => ({
+            id: 1,
+            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            revoked_at: null,
+            consumed_at: new Date().toISOString(),
+          }),
+        }),
+      { statusCode: 409 }
+    );
+
+    const adminTotpSecret = generateTotpSecret();
+    const inspected = await inspectAdminInviteToken(generated.rawToken, {
+      findActiveInvitationByHash: async (hash) => {
+        assert.equal(hash, generated.tokenHash);
+        return {
+          id: 9,
+          school_id: 21,
+          school_name: 'Nalanda Public Academy',
+          school_code: 'NALANDA',
+          name: 'Dr. Meera Sinha',
+          email: 'meera@nalanda.example',
+          designation: 'Principal',
+          is_primary_admin: true,
+          invited_user_id: 88,
+          totp_secret: adminTotpSecret,
+          expires_at: generated.expiresAt.toISOString(),
+          revoked_at: null,
+          consumed_at: null,
+        };
+      },
+    });
+    assert.equal(inspected.manualSecret, adminTotpSecret);
+    assert.ok(inspected.otpauthUri.includes('otpauth://totp/'));
+
+    const validCode = generateTotpCode(adminTotpSecret);
+    const activated = await acceptAdminInvite(
+      {
+        token: generated.rawToken,
+        password: 'MyStrongAdminPass@2026',
+        totpCode: validCode,
+        userAgent: 'test',
+        ipAddress: '127.0.0.1',
+      },
+      {
+        acceptSchoolAdminInviteTx: async ({ tokenHash, verifyTotpFn }) => {
+          assert.equal(tokenHash, generated.tokenHash);
+          assert.equal(verifyTotpFn(adminTotpSecret), true);
+          assert.equal(verifyTotpCode({ secret: adminTotpSecret, code: '000000' }), false);
+          return {
+            user: {
+              id: 88,
+              name: 'Dr. Meera Sinha',
+              email: 'meera@nalanda.example',
+              phone: null,
+            },
+          };
+        },
+        findUserSchoolRoles: async () => [{ school_id: 21, role: 'admin', school_name: 'Nalanda Public Academy' }],
+        saveRefreshToken: async () => {},
+      }
+    );
+    assert.ok(activated.accessToken);
+    assert.equal(activated.roles[0].school_id, 21);
+
+    // 4. Web School Admin login requires mandatory TOTP 2FA gate before issuing session JWT
+    const pwHash = await bcrypt.hash('MyStrongAdminPass@2026', 4);
+    const challenge = await loginWithPassword(
+      {
+        identifier: 'meera@nalanda.example',
+        password: 'MyStrongAdminPass@2026',
+        clientType: 'web',
+      },
+      {
+        findUserByEmail: async () => ({
+          id: 88,
+          name: 'Dr. Meera Sinha',
+          email: 'meera@nalanda.example',
+          password_hash: pwHash,
+          is_active: true,
+          totp_secret: adminTotpSecret,
+          totp_enabled: true,
+          must_setup_2fa: false,
+        }),
+        findUserSchoolRoles: async () => [{ school_id: 21, role: 'admin', school_name: 'Nalanda' }],
+        saveUserTotpSecret: async () => {},
+      }
+    );
+    assert.equal(challenge.requires2fa, true);
+    assert.equal(challenge.setupRequired, false);
+    assert.ok(challenge.mfaToken);
+
+    const verifiedAdminSession = await verifySchoolAdminWeb2fa(
+      {
+        mfaToken: challenge.mfaToken,
+        totpCode: validCode,
+        userAgent: 'test',
+        ipAddress: '127.0.0.1',
+      },
+      {
+        findUserById: async () => ({
+          id: 88,
+          name: 'Dr. Meera Sinha',
+          email: 'meera@nalanda.example',
+          is_active: true,
+          totp_secret: adminTotpSecret,
+        }),
+        saveUserTotpEnrollment: async () => {},
+        findUserSchoolRoles: async () => [{ school_id: 21, role: 'admin' }],
+        saveRefreshToken: async () => {},
+      }
+    );
+    assert.ok(verifiedAdminSession.accessToken);
+
+    // 5. Self-service password reset hashes token and revokes active sessions
+    let savedResetHash = null;
+    const resetReq = await requestSelfPasswordReset(
+      { email: 'meera@nalanda.example', ipAddress: '127.0.0.1' },
+      {
+        findUserByEmail: async () => ({ id: 88, email: 'meera@nalanda.example', is_active: true }),
+        savePasswordResetTokenTx: async ({ tokenHash }) => {
+          savedResetHash = tokenHash;
+        },
+      }
+    );
+    assert.equal(resetReq.accepted, true);
+    assert.ok(resetReq.devResetToken);
+    assert.equal(savedResetHash, hashSha256Token(resetReq.devResetToken));
+
+    const resetDone = await confirmSelfPasswordReset(
+      {
+        token: resetReq.devResetToken,
+        newPassword: 'UpdatedStrongPass@2026',
+        totpCode: validCode,
+        ipAddress: '127.0.0.1',
+      },
+      {
+        consumePasswordResetTokenTx: async ({ tokenHash, totpCode, verifyTotpFn }) => {
+          assert.equal(tokenHash, savedResetHash);
+          assert.equal(verifyTotpFn(adminTotpSecret, totpCode), true);
+          return { reset: true, userId: 88 };
+        },
+      }
+    );
+    assert.equal(resetDone.reset, true);
+
+    // 6. Platform admin governance routes remain isolated from school tokens (401)
+    const schoolTok = signAccessToken({ userId: 88, clientType: 'web' });
+    const unauthGov = await fetch(`${baseUrl}/api/v1/platform/schools/1/admins/governance`);
+    assert.equal(unauthGov.status, 401);
+    const schoolOnGov = await fetch(`${baseUrl}/api/v1/platform/schools/1/admins/governance`, {
+      headers: { Authorization: `Bearer ${schoolTok}` },
+    });
+    assert.equal(schoolOnGov.status, 401);
+    const schoolOnTransfer = await fetch(`${baseUrl}/api/v1/platform/schools/1/admins/transfer-primary`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${schoolTok}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ toUserId: 2, reason: 'Unauthorized attempt' }),
+    });
+    assert.equal(schoolOnTransfer.status, 401);
   });
 });

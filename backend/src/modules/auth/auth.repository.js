@@ -1,6 +1,7 @@
 import { pool } from '../../config/db.js';
 
-const USER_AUTH_COLUMNS = 'id, name, email, phone, password_hash, is_active';
+const USER_AUTH_COLUMNS =
+  'id, name, email, phone, password_hash, is_active, totp_secret, totp_enabled, must_setup_2fa, onboarding_status';
 
 export const findUserByEmail = async (email, db = pool) => {
   const { rows } = await db.query(
@@ -20,10 +21,26 @@ export const findUserByPhone = async (phone, db = pool) => {
 
 export const findUserById = async (userId, db = pool) => {
   const { rows } = await db.query(
-    'SELECT id, name, email, phone, is_active FROM users WHERE id = $1',
+    'SELECT id, name, email, phone, is_active, totp_secret, totp_enabled, must_setup_2fa, onboarding_status FROM users WHERE id = $1',
     [userId]
   );
   return rows[0] || null;
+};
+
+export const saveUserTotpEnrollment = async (
+  { userId, totpSecret, activate = false },
+  db = pool
+) => {
+  await db.query(
+    `UPDATE users
+     SET totp_secret = COALESCE($2, totp_secret),
+         totp_enabled = CASE WHEN $3 THEN TRUE ELSE totp_enabled END,
+         must_setup_2fa = CASE WHEN $3 THEN FALSE ELSE must_setup_2fa END,
+         onboarding_status = CASE WHEN $3 THEN 'active' ELSE onboarding_status END,
+         activated_at = CASE WHEN $3 THEN COALESCE(activated_at, NOW()) ELSE activated_at END
+     WHERE id = $1`,
+    [userId, totpSecret || null, Boolean(activate)]
+  );
 };
 
 export const findUserSchoolRoles = async (userId, db = pool) => {
