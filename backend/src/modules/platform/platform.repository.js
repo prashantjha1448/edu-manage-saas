@@ -663,17 +663,36 @@ export const patchSchoolLicenseStatus = async ({
 export const findAllOnboardedSchoolsForOwner = async () => {
   const { rows } = await pool.query(
     `SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at,
+            s.account_manager_admin_id, s.account_manager_name,
+            s.account_manager_email, s.account_manager_phone,
             ss.slug, ss.custom_domain, ss.board, ss.city, ss.state,
             sl.status AS license_status, sl.starts_at AS license_starts_at,
             sl.ends_at AS license_ends_at, sl.grace_ends_at,
+            sl.next_due_at, sl.next_due_amount_paise, sl.preferred_payment_mode,
             sl.max_students, sl.max_storage_mb, sl.feature_flags,
             p.code AS plan_code, p.name AS plan_name,
             (SELECT COUNT(*)::int FROM students st WHERE st.school_id = s.id AND st.status = 'active') AS active_students,
-            (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS active_teachers
+            (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS active_teachers,
+            (SELECT COUNT(*)::int FROM staff sf WHERE sf.school_id = s.id AND sf.status = 'active') AS active_staff,
+            (SELECT COUNT(*)::int FROM user_school_roles usr WHERE usr.school_id = s.id AND usr.role = 'admin' AND usr.is_active = TRUE) AS school_admins_count,
+            (SELECT u.name FROM user_school_roles usr JOIN users u ON u.id = usr.user_id WHERE usr.school_id = s.id AND usr.role = 'admin' AND usr.is_active = TRUE ORDER BY usr.created_at ASC LIMIT 1) AS primary_admin_name,
+            (SELECT COALESCE(u.email, u.phone) FROM user_school_roles usr JOIN users u ON u.id = usr.user_id WHERE usr.school_id = s.id AND usr.role = 'admin' AND usr.is_active = TRUE ORDER BY usr.created_at ASC LIMIT 1) AS primary_admin_contact,
+            (SELECT COUNT(*)::int FROM support_tickets tk WHERE tk.school_id = s.id AND tk.status IN ('open', 'in_progress')) AS open_tickets_count,
+            (SELECT COUNT(*)::int FROM error_events ee WHERE ee.school_id = s.id AND ee.status_code >= 500 AND ee.created_at >= NOW() - INTERVAL '7 days') AS crashes_7d_count,
+            lb.paid_at AS last_paid_at,
+            lb.amount_paise AS last_amount_paise,
+            lb.payment_mode AS last_payment_mode
      FROM schools s
      LEFT JOIN school_sites ss ON ss.school_id = s.id
      LEFT JOIN school_licenses sl ON sl.school_id = s.id
      LEFT JOIN plans p ON p.id = sl.plan_id
+     LEFT JOIN LATERAL (
+       SELECT paid_at, amount_paise, payment_mode
+       FROM school_billing_history sbh
+       WHERE sbh.school_id = s.id AND sbh.payment_status = 'paid'
+       ORDER BY sbh.paid_at DESC
+       LIMIT 1
+     ) lb ON TRUE
      ORDER BY s.created_at DESC`
   );
   return rows;
@@ -827,4 +846,468 @@ export const findSupportSchoolReadOnlyView = async (schoolId, db = pool) => {
     [schoolId]
   );
   return rows[0] || null;
+};
+
+export const updateSchoolAccountManager = async ({
+  schoolId,
+  accountManagerAdminId = null,
+  accountManagerName,
+  accountManagerEmail = null,
+  accountManagerPhone = null,
+}) => {
+  const { rows } = await pool.query(
+    `UPDATE schools
+     SET account_manager_admin_id = $2,
+         account_manager_name = $3,
+         account_manager_email = $4,
+         account_manager_phone = $5
+     WHERE id = $1
+     RETURNING id, name, code, account_manager_admin_id, account_manager_name,
+               account_manager_email, account_manager_phone`,
+    [schoolId, accountManagerAdminId, accountManagerName, accountManagerEmail, accountManagerPhone]
+  );
+  if (!rows[0]) {
+    throw new ApiError(404, 'School not found');
+  }
+  return rows[0];
+};
+
+export const recordSchoolPurchaseTx = async ({
+  schoolId,
+  planCode = null,
+  invoiceNumber,
+  amountPaise,
+  paymentMode,
+  paymentStatus = 'paid',
+  paymentReference = null,
+  billingPeriodStart = null,
+  billingPeriodEnd = null,
+  paidAt = null,
+  nextDueAt = null,
+  nextDueAmountPaise = null,
+  notes = null,
+  recordedBy,
+}) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const sch = await client.query(`SELECT id FROM schools WHERE id = $1`, [schoolId]);
+    if (!sch.rows[0]) {
+      throw new ApiError(404, 'School not found');
+    }
+
+    const licRes = await client.query(
+      `SELECT id, plan_id FROM school_licenses WHERE school_id = $1 LIMIT 1`,
+      [schoolId]
+    );
+    const license = licRes.rows[0] || null;
+
+    let planId = license?.plan_id || null;
+    if (planCode) {
+      const plan = await findPlanByCode(planCode, client);
+      if (!plan) {
+        throw new ApiError(400, `Unknown plan code: ${planCode}`);
+      }
+      planId = plan.id;
+    }
+
+    const { rows } = await client.query(
+      `INSERT INTO school_billing_history (
+         school_id, license_id, plan_id, invoice_number, amount_paise, payment_mode,
+         payment_status, payment_reference, billing_period_start, billing_period_end,
+         paid_at, next_due_at, notes, recorded_by
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, NOW()), $12, $13, $14)
+       RETURNING *`,
+      [
+        schoolId,
+        license?.id || null,
+        planId,
+        invoiceNumber,
+        amountPaise,
+        paymentMode,
+        paymentStatus,
+        paymentReference,
+        billingPeriodStart,
+        billingPeriodEnd,
+        paidAt,
+        nextDueAt,
+        notes,
+        recordedBy,
+      ]
+    );
+
+    if (license) {
+      await client.query(
+        `UPDATE school_licenses
+         SET plan_id = COALESCE($2, plan_id),
+             next_due_at = COALESCE($3::timestamptz, next_due_at),
+             next_due_amount_paise = CASE WHEN $4 THEN $5::bigint ELSE next_due_amount_paise END,
+             preferred_payment_mode = $6,
+             ends_at = COALESCE($7::timestamptz, ends_at),
+             updated_by = $8,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [
+          license.id,
+          planId,
+          nextDueAt,
+          nextDueAmountPaise !== undefined && nextDueAmountPaise !== null,
+          nextDueAmountPaise ?? null,
+          paymentMode,
+          billingPeriodEnd,
+          recordedBy,
+        ]
+      );
+    }
+
+    await client.query('COMMIT');
+    return rows[0];
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+export const findSchoolBillingHistory = async ({
+  schoolId = null,
+  paymentMode = null,
+  paymentStatus = null,
+  limit = 50,
+} = {}) => {
+  const clauses = [];
+  const params = [];
+  if (schoolId) {
+    params.push(schoolId);
+    clauses.push(`sbh.school_id = $${params.length}`);
+  }
+  if (paymentMode) {
+    params.push(paymentMode);
+    clauses.push(`sbh.payment_mode = $${params.length}`);
+  }
+  if (paymentStatus) {
+    params.push(paymentStatus);
+    clauses.push(`sbh.payment_status = $${params.length}`);
+  }
+  params.push(limit);
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { rows } = await pool.query(
+    `SELECT sbh.*, s.name AS school_name, s.code AS school_code,
+            p.code AS plan_code, p.name AS plan_name,
+            pa.name AS recorded_by_name, sl.next_due_at AS current_next_due_at
+     FROM school_billing_history sbh
+     JOIN schools s ON s.id = sbh.school_id
+     LEFT JOIN plans p ON p.id = sbh.plan_id
+     LEFT JOIN platform_admins pa ON pa.id = sbh.recorded_by
+     LEFT JOIN school_licenses sl ON sl.school_id = sbh.school_id
+     ${where}
+     ORDER BY sbh.paid_at DESC, sbh.id DESC
+     LIMIT $${params.length}`,
+    params
+  );
+  return rows;
+};
+
+export const insertSupportTicket = async ({
+  ticketCode,
+  schoolId,
+  raisedByUserId = null,
+  raisedByName,
+  raisedByContact = null,
+  category = 'bug',
+  priority = 'medium',
+  subject,
+  description,
+}) => {
+  const sch = await pool.query(`SELECT id FROM schools WHERE id = $1`, [schoolId]);
+  if (!sch.rows[0]) {
+    throw new ApiError(404, 'School not found');
+  }
+  const { rows } = await pool.query(
+    `INSERT INTO support_tickets (
+       ticket_code, school_id, raised_by_user_id, raised_by_name,
+       raised_by_contact, category, priority, subject, description
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     RETURNING *`,
+    [
+      ticketCode,
+      schoolId,
+      raisedByUserId,
+      raisedByName,
+      raisedByContact,
+      category,
+      priority,
+      subject,
+      description,
+    ]
+  );
+  return rows[0];
+};
+
+export const findSupportTickets = async ({
+  schoolId = null,
+  status = null,
+  priority = null,
+  limit = 50,
+} = {}) => {
+  const clauses = [];
+  const params = [];
+  if (schoolId) {
+    params.push(schoolId);
+    clauses.push(`st.school_id = $${params.length}`);
+  }
+  if (status) {
+    params.push(status);
+    clauses.push(`st.status = $${params.length}`);
+  }
+  if (priority) {
+    params.push(priority);
+    clauses.push(`st.priority = $${params.length}`);
+  }
+  params.push(limit);
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { rows } = await pool.query(
+    `SELECT st.*, s.name AS school_name, s.code AS school_code,
+            pa.name AS assigned_to_name, pa.email AS assigned_to_email
+     FROM support_tickets st
+     JOIN schools s ON s.id = st.school_id
+     LEFT JOIN platform_admins pa ON pa.id = st.assigned_to_platform_admin_id
+     ${where}
+     ORDER BY
+       CASE st.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END,
+       CASE st.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+       st.created_at DESC
+     LIMIT $${params.length}`,
+    params
+  );
+  return rows;
+};
+
+export const updateSupportTicket = async ({
+  ticketId,
+  status = null,
+  priority = null,
+  assignedToPlatformAdminId,
+  resolutionNotes,
+}) => {
+  const { rows } = await pool.query(
+    `UPDATE support_tickets
+     SET status = COALESCE($2, status),
+         priority = COALESCE($3, priority),
+         assigned_to_platform_admin_id = CASE WHEN $4 THEN $5 ELSE assigned_to_platform_admin_id END,
+         resolution_notes = CASE WHEN $6 THEN $7 ELSE resolution_notes END,
+         resolved_at = CASE
+           WHEN $2 IN ('resolved', 'closed') AND resolved_at IS NULL THEN NOW()
+           WHEN $2 IN ('open', 'in_progress') THEN NULL
+           ELSE resolved_at
+         END,
+         updated_at = NOW()
+     WHERE id = $1
+     RETURNING *`,
+    [
+      ticketId,
+      status,
+      priority,
+      assignedToPlatformAdminId !== undefined,
+      assignedToPlatformAdminId ?? null,
+      resolutionNotes !== undefined,
+      resolutionNotes ?? null,
+    ]
+  );
+  if (!rows[0]) {
+    throw new ApiError(404, 'Support ticket not found');
+  }
+  return rows[0];
+};
+
+export const findSchoolFullDetails = async (schoolId) => {
+  const sch = await pool.query(
+    `SELECT s.id, s.name, s.code, s.email, s.phone, s.created_at,
+            s.account_manager_admin_id, s.account_manager_name,
+            s.account_manager_email, s.account_manager_phone,
+            ss.slug, ss.custom_domain, ss.board, ss.city, ss.state,
+            sl.id AS license_id, sl.status AS license_status, sl.starts_at AS license_starts_at,
+            sl.ends_at AS license_ends_at, sl.grace_ends_at,
+            sl.next_due_at, sl.next_due_amount_paise, sl.preferred_payment_mode,
+            sl.max_students, sl.max_storage_mb, sl.feature_flags, sl.status_reason,
+            p.code AS plan_code, p.name AS plan_name, p.features AS plan_features
+     FROM schools s
+     LEFT JOIN school_sites ss ON ss.school_id = s.id
+     LEFT JOIN school_licenses sl ON sl.school_id = s.id
+     LEFT JOIN plans p ON p.id = sl.plan_id
+     WHERE s.id = $1
+     LIMIT 1`,
+    [schoolId]
+  );
+  if (!sch.rows[0]) {
+    throw new ApiError(404, 'School not found');
+  }
+
+  const [adminsRes, countsRes, purchases, tickets, recentErrors, snapshotsRes] =
+    await Promise.all([
+      pool.query(
+        `SELECT u.id, u.name, u.email, u.phone, u.is_active, usr.created_at AS assigned_at
+         FROM user_school_roles usr
+         JOIN users u ON u.id = usr.user_id
+         WHERE usr.school_id = $1 AND usr.role = 'admin'
+         ORDER BY usr.created_at ASC`,
+        [schoolId]
+      ),
+      pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM students st WHERE st.school_id = $1 AND st.status = 'active') AS active_students,
+           (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = $1 AND t.status = 'active') AS active_teachers,
+           (SELECT COUNT(*)::int FROM staff sf WHERE sf.school_id = $1 AND sf.status = 'active') AS active_staff,
+           (SELECT COUNT(*)::int FROM user_school_roles usr WHERE usr.school_id = $1 AND usr.role = 'parent' AND usr.is_active = TRUE) AS active_parents,
+           (SELECT COUNT(DISTINCT usr.user_id)::int FROM user_school_roles usr WHERE usr.school_id = $1 AND usr.is_active = TRUE) AS total_users`,
+        [schoolId]
+      ),
+      findSchoolBillingHistory({ schoolId, limit: 50 }),
+      findSupportTickets({ schoolId, limit: 50 }),
+      findErrorEvents({ schoolId, limit: 25 }),
+      pool.query(
+        `SELECT id, snapshot_date, active_students, active_teachers, active_staff,
+                api_requests_count, storage_used_mb, created_at
+         FROM usage_snapshots
+         WHERE school_id = $1
+         ORDER BY snapshot_date DESC
+         LIMIT 30`,
+        [schoolId]
+      ),
+    ]);
+
+  return {
+    school: sch.rows[0],
+    admins: adminsRes.rows,
+    usage: countsRes.rows[0],
+    snapshots: snapshotsRes.rows,
+    purchases,
+    tickets,
+    recentErrors,
+  };
+};
+
+export const findPlatformAnalyticsOverview = async () => {
+  const [schoolsRes, adoptionRes, perSchoolRes, ticketsRes, crashesRes, billingRes, modeRes] =
+    await Promise.all([
+      pool.query(
+        `SELECT
+           COUNT(*)::int AS total_schools,
+           COUNT(*) FILTER (WHERE sl.status = 'active')::int AS active_schools,
+           COUNT(*) FILTER (WHERE sl.status = 'grace')::int AS grace_schools,
+           COUNT(*) FILTER (WHERE sl.status = 'limited')::int AS limited_schools,
+           COUNT(*) FILTER (WHERE sl.status = 'expired')::int AS expired_schools,
+           COUNT(*) FILTER (WHERE sl.status = 'locked')::int AS locked_schools,
+           COUNT(*) FILTER (WHERE sl.id IS NULL)::int AS unassigned_schools
+         FROM schools s
+         LEFT JOIN school_licenses sl ON sl.school_id = s.id`
+      ),
+      pool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM students WHERE status = 'active') AS total_students,
+           (SELECT COUNT(*)::int FROM teachers WHERE status = 'active') AS total_teachers,
+           (SELECT COUNT(*)::int FROM staff WHERE status = 'active') AS total_staff,
+           (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'admin' AND is_active = TRUE) AS total_school_admins,
+           (SELECT COUNT(*)::int FROM user_school_roles WHERE role = 'parent' AND is_active = TRUE) AS total_parents,
+           (SELECT COUNT(*)::int FROM users WHERE is_active = TRUE) AS total_registered_users`
+      ),
+      pool.query(
+        `SELECT s.id, s.name, s.code, COALESCE(sl.status, 'unassigned') AS license_status,
+                (SELECT COUNT(*)::int FROM students st WHERE st.school_id = s.id AND st.status = 'active') AS students,
+                (SELECT COUNT(*)::int FROM teachers t WHERE t.school_id = s.id AND t.status = 'active') AS teachers,
+                (SELECT COUNT(*)::int FROM staff sf WHERE sf.school_id = s.id AND sf.status = 'active') AS staff,
+                (SELECT COUNT(DISTINCT usr.user_id)::int FROM user_school_roles usr WHERE usr.school_id = s.id AND usr.is_active = TRUE) AS total_users
+         FROM schools s
+         LEFT JOIN school_licenses sl ON sl.school_id = s.id
+         ORDER BY total_users DESC, s.id ASC
+         LIMIT 15`
+      ),
+      pool.query(
+        `SELECT
+           COUNT(*)::int AS total_tickets,
+           COUNT(*) FILTER (WHERE status = 'open')::int AS open_count,
+           COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress_count,
+           COUNT(*) FILTER (WHERE status IN ('open', 'in_progress') AND priority = 'critical')::int AS critical_open_count,
+           COUNT(*) FILTER (WHERE status IN ('resolved', 'closed'))::int AS resolved_count
+         FROM support_tickets`
+      ),
+      pool.query(
+        `SELECT
+           COUNT(*)::int AS total_errors,
+           COUNT(*) FILTER (WHERE status_code >= 500)::int AS server_crashes_5xx,
+           COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '24 hours')::int AS crashes_24h,
+           COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= NOW() - INTERVAL '7 days')::int AS crashes_7d
+         FROM error_events`
+      ),
+      pool.query(
+        `SELECT
+           COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS total_revenue_paise,
+           COALESCE(SUM(amount_paise) FILTER (WHERE payment_status = 'paid' AND paid_at >= DATE_TRUNC('month', NOW())), 0)::bigint AS month_revenue_paise,
+           (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at < NOW() AND status <> 'locked') AS overdue_due_count,
+           (SELECT COUNT(*)::int FROM school_licenses WHERE next_due_at IS NOT NULL AND next_due_at BETWEEN NOW() AND NOW() + INTERVAL '14 days') AS due_soon_count
+         FROM school_billing_history`
+      ),
+      pool.query(
+        `SELECT payment_mode, COUNT(*)::int AS count, COALESCE(SUM(amount_paise), 0)::bigint AS total_paise
+         FROM school_billing_history
+         WHERE payment_status = 'paid'
+         GROUP BY payment_mode
+         ORDER BY total_paise DESC`
+      ),
+    ]);
+
+  const sch = schoolsRes.rows[0];
+  const inactiveSchools = Math.max(0, (sch?.total_schools || 0) - (sch?.active_schools || 0));
+
+  return {
+    schoolsSummary: {
+      totalSchools: sch.total_schools,
+      activeSchools: sch.active_schools,
+      inactiveSchools,
+      byStatus: {
+        active: sch.active_schools,
+        grace: sch.grace_schools,
+        limited: sch.limited_schools,
+        expired: sch.expired_schools,
+        locked: sch.locked_schools,
+        unassigned: sch.unassigned_schools,
+      },
+    },
+    adoptionSummary: {
+      totalStudents: adoptionRes.rows[0].total_students,
+      totalTeachers: adoptionRes.rows[0].total_teachers,
+      totalStaff: adoptionRes.rows[0].total_staff,
+      totalSchoolAdmins: adoptionRes.rows[0].total_school_admins,
+      totalParents: adoptionRes.rows[0].total_parents,
+      totalRegisteredUsers: adoptionRes.rows[0].total_registered_users,
+      perSchoolAdoption: perSchoolRes.rows,
+    },
+    ticketsSummary: {
+      totalTickets: ticketsRes.rows[0].total_tickets,
+      openCount: ticketsRes.rows[0].open_count,
+      inProgressCount: ticketsRes.rows[0].in_progress_count,
+      criticalOpenCount: ticketsRes.rows[0].critical_open_count,
+      resolvedCount: ticketsRes.rows[0].resolved_count,
+    },
+    crashSummary: {
+      totalErrors: crashesRes.rows[0].total_errors,
+      serverCrashes5xx: crashesRes.rows[0].server_crashes_5xx,
+      crashes24h: crashesRes.rows[0].crashes_24h,
+      crashes7d: crashesRes.rows[0].crashes_7d,
+    },
+    billingSummary: {
+      totalRevenuePaise: Number(billingRes.rows[0].total_revenue_paise || 0),
+      monthRevenuePaise: Number(billingRes.rows[0].month_revenue_paise || 0),
+      overdueDueCount: billingRes.rows[0].overdue_due_count,
+      dueSoonCount: billingRes.rows[0].due_soon_count,
+      byPaymentMode: modeRes.rows.map((m) => ({
+        paymentMode: m.payment_mode,
+        count: m.count,
+        totalPaise: Number(m.total_paise || 0),
+      })),
+    },
+  };
 };

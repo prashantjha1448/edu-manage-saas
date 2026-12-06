@@ -4,18 +4,65 @@
 
 const STATUS_BADGE_MAP = {
   active: 'ok',
+  paid: 'ok',
+  resolved: 'ok',
+  closed: 'ok',
   provisioned: 'ok',
+  low: 'ok',
   grace: 'warn',
   limited: 'warn',
+  in_progress: 'warn',
   contacted: 'warn',
   pending: 'warn',
+  medium: 'warn',
   expired: 'danger',
   locked: 'danger',
+  failed: 'danger',
+  refunded: 'danger',
   rejected: 'danger',
+  open: 'danger',
+  high: 'danger',
+  critical: 'danger',
+};
+
+const PAYMENT_MODE_LABELS = {
+  upi: 'UPI',
+  card: 'Card',
+  cash: 'Cash',
+  bank_transfer: 'Bank Transfer',
 };
 
 export function statusTone(status) {
   return STATUS_BADGE_MAP[String(status || '').toLowerCase()] || '';
+}
+
+export function paymentModeLabel(mode) {
+  return PAYMENT_MODE_LABELS[String(mode || '').toLowerCase()] || (mode || '—');
+}
+
+export function formatInr(amountPaise) {
+  if (amountPaise === null || amountPaise === undefined || Number.isNaN(Number(amountPaise))) {
+    return '—';
+  }
+  const rupees = Number(amountPaise) / 100;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: rupees % 1 === 0 ? 0 : 2,
+  }).format(rupees);
+}
+
+export function extractFeatureEntries(featureFlags) {
+  if (!featureFlags) return [];
+  if (Array.isArray(featureFlags)) {
+    return featureFlags.map((key) => ({ key: String(key), enabled: true }));
+  }
+  if (typeof featureFlags === 'object') {
+    return Object.entries(featureFlags)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, val]) => ({ key, enabled: Boolean(val) }));
+  }
+  return [];
 }
 
 export function formatDateTime(value) {
@@ -26,6 +73,13 @@ export function formatDateTime(value) {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
+}
+
+export function formatDateOnly(value) {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  return parsed.toLocaleDateString('en-IN', { dateStyle: 'medium' });
 }
 
 export function toLocalInputValue(isoValue) {

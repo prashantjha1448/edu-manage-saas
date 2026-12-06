@@ -2,33 +2,48 @@ import {
   createInquirySchema,
   createPlatformSchoolSchema,
   createSchoolAdminSchema,
+  createTicketSchema,
   inquiryParamSchema,
   listErrorsQuerySchema,
   listInquiriesQuerySchema,
+  listPurchasesQuerySchema,
+  listTicketsQuerySchema,
   platformLoginSchema,
   platformVerify2faSchema,
   provisionInquirySchema,
+  recordPurchaseSchema,
   schoolParamSchema,
   supportViewQuerySchema,
+  ticketParamSchema,
+  updateAccountManagerSchema,
   updateInquiryStatusSchema,
   updateLicenseStatusSchema,
+  updateTicketSchema,
   upsertLicenseSchema,
 } from './platform.schema.js';
 import {
   assignOrUpdateSchoolLicense,
+  assignSchoolAccountManager,
   createAdminForSchool,
   createSchoolForPlatform,
+  createSupportTicket,
+  getPlatformAnalyticsOverview,
+  getSchoolFullDetails,
   getSchoolUsage,
   getSupportSchoolView,
   listPlans,
   listPlatformErrors,
   listPlatformSchoolsSummary,
   listSchoolInquiries,
+  listSchoolPurchases,
   listSupportLogs,
+  listSupportTickets,
   loginPlatformAdminWithPassword,
   logoutPlatformAdmin,
   markInquiryStatus,
+  modifySupportTicket,
   provisionSchoolFromInquiry,
+  recordSchoolPurchase,
   refreshPlatformSession,
   snapshotSchoolUsage,
   submitSchoolInquiry,
@@ -252,5 +267,66 @@ export const getSupportAccessLogs = async (req, res) => {
   const rawSchoolId = req.query.schoolId;
   const schoolId = rawSchoolId ? schoolParamSchema.parse({ schoolId: rawSchoolId }).schoolId : null;
   const data = await listSupportLogs({ schoolId });
+  res.status(200).json({ success: true, data });
+};
+
+export const getAnalyticsOverview = async (_req, res) => {
+  const data = await getPlatformAnalyticsOverview();
+  res.status(200).json({ success: true, data });
+};
+
+export const getSchoolDetails = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const data = await getSchoolFullDetails(schoolId);
+  res.status(200).json({ success: true, data });
+};
+
+export const patchSchoolAccountManager = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = updateAccountManagerSchema.parse(req.body);
+  const data = await assignSchoolAccountManager({ schoolId, ...body });
+  res.status(200).json({ success: true, data });
+};
+
+export const getPurchases = async (req, res) => {
+  const query = listPurchasesQuerySchema.parse(req.query);
+  const data = await listSchoolPurchases(query);
+  res.status(200).json({ success: true, data });
+};
+
+export const getSchoolPurchases = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const query = listPurchasesQuerySchema.parse(req.query);
+  const data = await listSchoolPurchases({ ...query, schoolId });
+  res.status(200).json({ success: true, data });
+};
+
+export const postSchoolPurchase = async (req, res) => {
+  const { schoolId } = schoolParamSchema.parse(req.params);
+  const body = recordPurchaseSchema.parse(req.body);
+  const data = await recordSchoolPurchase({
+    schoolId,
+    ...body,
+    recordedBy: req.platformAdmin.id,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const getTickets = async (req, res) => {
+  const query = listTicketsQuerySchema.parse(req.query);
+  const data = await listSupportTickets(query);
+  res.status(200).json({ success: true, data });
+};
+
+export const postTicket = async (req, res) => {
+  const body = createTicketSchema.parse(req.body);
+  const data = await createSupportTicket(body);
+  res.status(201).json({ success: true, data });
+};
+
+export const patchTicket = async (req, res) => {
+  const { ticketId } = ticketParamSchema.parse(req.params);
+  const body = updateTicketSchema.parse(req.body);
+  const data = await modifySupportTicket({ ticketId, ...body });
   res.status(200).json({ success: true, data });
 };

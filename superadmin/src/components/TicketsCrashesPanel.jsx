@@ -1,0 +1,378 @@
+import { useState } from 'react';
+import { Activity, Plus, RefreshCw, Ticket } from 'lucide-react';
+import {
+  formatApiError,
+  useCreateTicketMutation,
+  useGetPlatformErrorsQuery,
+  useGetTicketsQuery,
+  useUpdateTicketMutation,
+} from '../store/platformApi.js';
+import { compactObject, formatDateTime, statusTone } from '../utils/formatters.js';
+
+export default function TicketsCrashesPanel({ schools }) {
+  const [statusFilter, setStatusFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [ticketSchoolFilter, setTicketSchoolFilter] = useState('');
+  const [showNewTicket, setShowNewTicket] = useState(false);
+  const [banner, setBanner] = useState(null);
+
+  const [newTicket, setNewTicket] = useState({
+    schoolId: schools[0] ? String(schools[0].id) : '',
+    raisedByName: '',
+    raisedByContact: '',
+    category: 'bug',
+    priority: 'medium',
+    subject: '',
+    description: '',
+  });
+
+  const [errorSchoolFilter, setErrorSchoolFilter] = useState('');
+  const [crashesOnly, setCrashesOnly] = useState(true);
+
+  const {
+    data: tickets = [],
+    isFetching: loadingTickets,
+    error: ticketErr,
+    refetch: refetchTickets,
+  } = useGetTicketsQuery({
+    schoolId: ticketSchoolFilter,
+    status: statusFilter,
+    priority: priorityFilter,
+  });
+
+  const [createTicket, { isLoading: creating }] = useCreateTicketMutation();
+  const [updateTicket, { isLoading: updating }] = useUpdateTicketMutation();
+
+  const {
+    data: rawErrors = [],
+    isFetching: loadingErrors,
+    refetch: refetchErrors,
+  } = useGetPlatformErrorsQuery({
+    schoolId: errorSchoolFilter,
+    statusCode: crashesOnly ? '500' : '',
+  });
+
+  async function handleCreateTicket(event) {
+    event.preventDefault();
+    const targetSchoolId = newTicket.schoolId || (schools[0] ? String(schools[0].id) : '');
+    if (!targetSchoolId) return;
+    setBanner(null);
+    try {
+      await createTicket({
+        ...compactObject(newTicket),
+        schoolId: Number(targetSchoolId),
+      }).unwrap();
+      setBanner({ type: 'ok', text: 'Support ticket created.' });
+      setShowNewTicket(false);
+      setNewTicket((prev) => ({
+        ...prev,
+        raisedByName: '',
+        raisedByContact: '',
+        subject: '',
+        description: '',
+      }));
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
+
+  async function handleTicketAction(ticket, nextStatus) {
+    const note =
+      nextStatus === 'resolved' || nextStatus === 'closed'
+        ? window.prompt(`Resolution notes for ${ticket.ticket_code}:`, ticket.resolution_notes || 'Issue resolved and verified.')
+        : undefined;
+    if (note === null) return;
+    setBanner(null);
+    try {
+      await updateTicket({
+        ticketId: ticket.id,
+        status: nextStatus,
+        ...(note !== undefined ? { resolutionNotes: note } : {}),
+      }).unwrap();
+      setBanner({ type: 'ok', text: `Ticket ${ticket.ticket_code} moved to ${nextStatus}.` });
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
+
+  return (
+    <section aria-label="Support Tickets and Software Crash Monitor">
+      {banner && <div className={`sa-banner ${banner.type}`}>{banner.text}</div>}
+      {ticketErr && <div className="sa-banner error">{formatApiError(ticketErr)}</div>}
+
+      <div className="sa-card">
+        <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 19 }}>
+              <Ticket size={18} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+              School Support Tickets &amp; Reported Issues
+            </h2>
+            <p className="sa-muted" style={{ margin: '4px 0 0' }}>
+              Check problems or bugs raised by any school, assign priority, and track resolution.
+            </p>
+          </div>
+          <div className="sa-actions">
+            <select
+              aria-label="Filter tickets by school"
+              value={ticketSchoolFilter}
+              onChange={(e) => setTicketSchoolFilter(e.target.value)}
+              style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            >
+              <option value="">All Schools</option>
+              {schools.map((s) => (
+                <option key={s.id} value={String(s.id)}>{s.code}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter tickets by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            >
+              <option value="">All Statuses</option>
+              <option value="open">Open</option>
+              <option value="in_progress">In Progress</option>
+              <option value="resolved">Resolved</option>
+              <option value="closed">Closed</option>
+            </select>
+            <select
+              aria-label="Filter tickets by priority"
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            >
+              <option value="">All Priorities</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <button type="button" className="sa-btn" onClick={refetchTickets} disabled={loadingTickets}>
+              <RefreshCw size={15} aria-hidden="true" />
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="sa-btn primary"
+              disabled={schools.length === 0 || creating}
+              onClick={() => setShowNewTicket((v) => !v)}
+            >
+              <Plus size={15} aria-hidden="true" />
+              {showNewTicket ? 'Close' : 'Log Ticket'}
+            </button>
+          </div>
+        </div>
+
+        {showNewTicket && (
+          <form className="sa-form" onSubmit={handleCreateTicket} style={{ marginBottom: 18, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+            <div className="sa-form-row">
+              <div className="sa-field">
+                <label htmlFor="tk-school">School</label>
+                <select
+                  id="tk-school"
+                  required
+                  value={newTicket.schoolId || (schools[0] ? String(schools[0].id) : '')}
+                  onChange={(e) => setNewTicket({ ...newTicket, schoolId: e.target.value })}
+                >
+                  {schools.map((s) => (
+                    <option key={s.id} value={String(s.id)}>{s.name} ({s.code})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sa-field">
+                <label htmlFor="tk-cat">Category</label>
+                <select id="tk-cat" value={newTicket.category} onChange={(e) => setNewTicket({ ...newTicket, category: e.target.value })}>
+                  <option value="bug">Bug / Crash</option>
+                  <option value="billing">Billing</option>
+                  <option value="access">Login / Access</option>
+                  <option value="feature">Feature Request</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div className="sa-field">
+                <label htmlFor="tk-prio">Priority</label>
+                <select id="tk-prio" value={newTicket.priority} onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })}>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="sa-form-row">
+              <div className="sa-field">
+                <label htmlFor="tk-by">Reported By (School Contact Name)</label>
+                <input id="tk-by" required value={newTicket.raisedByName} onChange={(e) => setNewTicket({ ...newTicket, raisedByName: e.target.value })} />
+              </div>
+              <div className="sa-field">
+                <label htmlFor="tk-contact">Email / Phone (optional)</label>
+                <input id="tk-contact" value={newTicket.raisedByContact} onChange={(e) => setNewTicket({ ...newTicket, raisedByContact: e.target.value })} />
+              </div>
+              <div className="sa-field">
+                <label htmlFor="tk-subj">Subject</label>
+                <input id="tk-subj" required value={newTicket.subject} onChange={(e) => setNewTicket({ ...newTicket, subject: e.target.value })} />
+              </div>
+            </div>
+
+            <div className="sa-field">
+              <label htmlFor="tk-desc">Issue Details</label>
+              <textarea id="tk-desc" rows={3} required value={newTicket.description} onChange={(e) => setNewTicket({ ...newTicket, description: e.target.value })} />
+            </div>
+
+            <div className="sa-actions">
+              <button type="submit" className="sa-btn primary" disabled={creating}>Create Ticket</button>
+              <button type="button" className="sa-btn" onClick={() => setShowNewTicket(false)}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        <div className="sa-table-wrap">
+          <table className="sa-table">
+            <thead>
+              <tr>
+                <th>Ticket / Created</th>
+                <th>School &amp; Reporter</th>
+                <th>Issue</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tickets.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="sa-muted">
+                    {loadingTickets ? 'Loading tickets…' : 'No support tickets match the filters.'}
+                  </td>
+                </tr>
+              ) : (
+                tickets.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <strong className="sa-mono">{t.ticket_code}</strong>
+                      <div className="sa-muted">{formatDateTime(t.created_at)}</div>
+                    </td>
+                    <td>
+                      <strong>{t.school_name} ({t.school_code})</strong>
+                      <div className="sa-muted">
+                        {t.raised_by_name}
+                        {t.raised_by_contact ? ` · ${t.raised_by_contact}` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      <div><strong>{t.subject}</strong> <span className="sa-badge">{t.category}</span></div>
+                      <div className="sa-muted">{t.description}</div>
+                      {t.resolution_notes && (
+                        <div className="sa-muted">Resolution: {t.resolution_notes}</div>
+                      )}
+                    </td>
+                    <td><span className={`sa-badge ${statusTone(t.priority)}`}>{t.priority}</span></td>
+                    <td><span className={`sa-badge ${statusTone(t.status)}`}>{t.status}</span></td>
+                    <td>
+                      <div className="sa-actions">
+                        {t.status === 'open' && (
+                          <button type="button" className="sa-btn" disabled={updating} onClick={() => handleTicketAction(t, 'in_progress')}>
+                            Start Work
+                          </button>
+                        )}
+                        {(t.status === 'open' || t.status === 'in_progress') && (
+                          <button type="button" className="sa-btn primary" disabled={updating} onClick={() => handleTicketAction(t, 'resolved')}>
+                            Resolve
+                          </button>
+                        )}
+                        {t.status === 'resolved' && (
+                          <button type="button" className="sa-btn" disabled={updating} onClick={() => handleTicketAction(t, 'closed')}>
+                            Close
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="sa-card">
+        <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 18 }}>
+              <Activity size={17} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+              Software Crash &amp; Error Monitor
+            </h3>
+            <p className="sa-muted" style={{ margin: '4px 0 0' }}>
+              Automatic backend crash feed (`error_events`) showing which school hit a failure or 5xx error.
+            </p>
+          </div>
+          <div className="sa-actions">
+            <label className="sa-check">
+              <input
+                type="checkbox"
+                checked={crashesOnly}
+                onChange={(e) => setCrashesOnly(e.target.checked)}
+              />
+              <span>Server Crashes (5xx) Only</span>
+            </label>
+            <select
+              aria-label="Filter crashes by school"
+              value={errorSchoolFilter}
+              onChange={(e) => setErrorSchoolFilter(e.target.value)}
+              style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            >
+              <option value="">All Schools</option>
+              {schools.map((s) => (
+                <option key={s.id} value={String(s.id)}>{s.code}</option>
+              ))}
+            </select>
+            <button type="button" className="sa-btn" onClick={refetchErrors} disabled={loadingErrors}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Reload
+            </button>
+          </div>
+        </div>
+
+        <div className="sa-table-wrap">
+          <table className="sa-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>School</th>
+                <th>Route</th>
+                <th>Status</th>
+                <th>Error / Crash Message</th>
+                <th>Request ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rawErrors.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="sa-muted">
+                    {loadingErrors ? 'Loading crashes…' : 'No crashes recorded for this filter.'}
+                  </td>
+                </tr>
+              ) : (
+                rawErrors.map((ev) => (
+                  <tr key={ev.id}>
+                    <td>{formatDateTime(ev.created_at)}</td>
+                    <td>{ev.school_name ? `${ev.school_name} (${ev.school_code})` : 'Platform Core'}</td>
+                    <td className="sa-mono">{ev.method} {ev.route}</td>
+                    <td>
+                      <span className={`sa-badge ${ev.status_code >= 500 ? 'danger' : 'warn'}`}>
+                        {ev.status_code}
+                      </span>
+                    </td>
+                    <td>{ev.message}</td>
+                    <td className="sa-mono">{ev.request_id || '—'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}

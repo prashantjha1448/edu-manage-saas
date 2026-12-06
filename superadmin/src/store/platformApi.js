@@ -61,7 +61,18 @@ const baseQueryWithReauth = async (args, api, extraOptions) => {
 export const platformApi = createApi({
   reducerPath: 'platformApi',
   baseQuery: baseQueryWithReauth,
-  tagTypes: ['Plans', 'Schools', 'Leads', 'Usage', 'Errors', 'SupportLogs'],
+  tagTypes: [
+    'Analytics',
+    'Plans',
+    'Schools',
+    'SchoolDetails',
+    'Leads',
+    'Purchases',
+    'Tickets',
+    'Usage',
+    'Errors',
+    'SupportLogs',
+  ],
   endpoints: (builder) => ({
     loginPlatform: builder.mutation({
       query: ({ email, password }) => ({
@@ -123,6 +134,12 @@ export const platformApi = createApi({
       },
     }),
 
+    getAnalyticsOverview: builder.query({
+      query: () => '/platform/analytics/overview',
+      transformResponse: (res) => res?.data,
+      providesTags: ['Analytics'],
+    }),
+
     getPlans: builder.query({
       query: () => '/platform/plans',
       transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
@@ -135,10 +152,26 @@ export const platformApi = createApi({
       providesTags: ['Schools'],
     }),
 
+    getSchoolDetails: builder.query({
+      query: (schoolId) => `/platform/schools/${schoolId}/details`,
+      transformResponse: (res) => res?.data,
+      providesTags: ['SchoolDetails'],
+    }),
+
     createSchool: builder.mutation({
       query: (body) => ({ url: '/platform/schools', method: 'POST', body }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools'],
+      invalidatesTags: ['Schools', 'Analytics'],
+    }),
+
+    updateAccountManager: builder.mutation({
+      query: ({ schoolId, ...body }) => ({
+        url: `/platform/schools/${schoolId}/account-manager`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Schools', 'SchoolDetails'],
     }),
 
     createSchoolAdmin: builder.mutation({
@@ -148,7 +181,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'Analytics'],
     }),
 
     updateLicense: builder.mutation({
@@ -158,7 +191,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'Usage'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'Usage', 'Analytics'],
     }),
 
     patchLicenseStatus: builder.mutation({
@@ -168,7 +201,59 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Schools', 'Usage'],
+      invalidatesTags: ['Schools', 'SchoolDetails', 'Usage', 'Analytics'],
+    }),
+
+    getPurchases: builder.query({
+      query: ({ schoolId = '', paymentMode = '', paymentStatus = '' } = {}) => {
+        const params = new URLSearchParams();
+        if (schoolId) params.set('schoolId', schoolId);
+        if (paymentMode) params.set('paymentMode', paymentMode);
+        if (paymentStatus) params.set('paymentStatus', paymentStatus);
+        params.set('limit', '100');
+        return `/platform/purchases?${params.toString()}`;
+      },
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['Purchases'],
+    }),
+
+    recordPurchase: builder.mutation({
+      query: ({ schoolId, ...body }) => ({
+        url: `/platform/schools/${schoolId}/purchases`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Purchases', 'Schools', 'SchoolDetails', 'Analytics'],
+    }),
+
+    getTickets: builder.query({
+      query: ({ schoolId = '', status = '', priority = '' } = {}) => {
+        const params = new URLSearchParams();
+        if (schoolId) params.set('schoolId', schoolId);
+        if (status) params.set('status', status);
+        if (priority) params.set('priority', priority);
+        params.set('limit', '100');
+        return `/platform/tickets?${params.toString()}`;
+      },
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['Tickets'],
+    }),
+
+    createTicket: builder.mutation({
+      query: (body) => ({ url: '/platform/tickets', method: 'POST', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Tickets', 'Schools', 'SchoolDetails', 'Analytics'],
+    }),
+
+    updateTicket: builder.mutation({
+      query: ({ ticketId, ...body }) => ({
+        url: `/platform/tickets/${ticketId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Tickets', 'Schools', 'SchoolDetails', 'Analytics'],
     }),
 
     getLeads: builder.query({
@@ -195,7 +280,7 @@ export const platformApi = createApi({
         body,
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Leads', 'Schools'],
+      invalidatesTags: ['Leads', 'Schools', 'Analytics'],
     }),
 
     getSchoolUsage: builder.query({
@@ -210,7 +295,7 @@ export const platformApi = createApi({
         method: 'POST',
       }),
       transformResponse: (res) => res?.data,
-      invalidatesTags: ['Usage'],
+      invalidatesTags: ['Usage', 'SchoolDetails'],
     }),
 
     getPlatformErrors: builder.query({
@@ -218,7 +303,7 @@ export const platformApi = createApi({
         const params = new URLSearchParams();
         if (schoolId) params.set('schoolId', schoolId);
         if (statusCode) params.set('statusCode', statusCode);
-        params.set('limit', '50');
+        params.set('limit', '100');
         return `/platform/errors?${params.toString()}`;
       },
       transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
@@ -254,12 +339,20 @@ export const {
   useLoginPlatformMutation,
   useVerifyPlatform2faMutation,
   useLogoutPlatformMutation,
+  useGetAnalyticsOverviewQuery,
   useGetPlansQuery,
   useGetSchoolsQuery,
+  useGetSchoolDetailsQuery,
   useCreateSchoolMutation,
+  useUpdateAccountManagerMutation,
   useCreateSchoolAdminMutation,
   useUpdateLicenseMutation,
   usePatchLicenseStatusMutation,
+  useGetPurchasesQuery,
+  useRecordPurchaseMutation,
+  useGetTicketsQuery,
+  useCreateTicketMutation,
+  useUpdateTicketMutation,
   useGetLeadsQuery,
   useUpdateLeadStatusMutation,
   useProvisionLeadMutation,

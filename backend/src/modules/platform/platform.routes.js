@@ -3,15 +3,22 @@ import { authenticatePlatformAdmin } from '../../middlewares/platformAuth.middle
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   createInquiry,
+  getAnalyticsOverview,
   getAuditedSupportView,
   getErrorEvents,
   getInquiries,
   getPlans,
   getPlatformSchools,
+  getPurchases,
+  getSchoolDetails,
+  getSchoolPurchases,
   getSupportAccessLogs,
+  getTickets,
   getUsage,
   patchInquiryStatus,
   patchLicenseStatus,
+  patchSchoolAccountManager,
+  patchTicket,
   platformLogin,
   platformLogout,
   platformMe,
@@ -19,6 +26,8 @@ import {
   platformVerify2fa,
   postPlatformSchool,
   postSchoolAdmin,
+  postSchoolPurchase,
+  postTicket,
   postUsageSnapshot,
   provisionInquiry,
   putSchoolLicense,
@@ -53,6 +62,7 @@ router.post('/auth/logout', platformLogout);
 router.use(authenticatePlatformAdmin);
 
 router.get('/auth/me', platformMe);
+router.get('/analytics/overview', getAnalyticsOverview);
 router.get('/plans', getPlans);
 
 router.get('/inquiries', getInquiries);
@@ -61,13 +71,21 @@ router.post('/inquiries/:inquiryId/provision', provisionInquiry);
 
 router.get('/schools', getPlatformSchools);
 router.post('/schools', postPlatformSchool);
+router.get('/schools/:schoolId/details', getSchoolDetails);
+router.patch('/schools/:schoolId/account-manager', patchSchoolAccountManager);
 router.post('/schools/:schoolId/admins', postSchoolAdmin);
 router.put('/schools/:schoolId/license', putSchoolLicense);
 router.patch('/schools/:schoolId/license/status', patchLicenseStatus);
 router.get('/schools/:schoolId/usage', getUsage);
 router.post('/schools/:schoolId/usage/snapshot', postUsageSnapshot);
+router.get('/schools/:schoolId/purchases', getSchoolPurchases);
+router.post('/schools/:schoolId/purchases', postSchoolPurchase);
 router.get('/schools/:schoolId/support-view', getAuditedSupportView);
 
+router.get('/purchases', getPurchases);
+router.get('/tickets', getTickets);
+router.post('/tickets', postTicket);
+router.patch('/tickets/:ticketId', patchTicket);
 router.get('/errors', getErrorEvents);
 router.get('/support-logs', getSupportAccessLogs);
 

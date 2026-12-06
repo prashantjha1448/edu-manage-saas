@@ -310,3 +310,80 @@ body {
   border-color: var(--danger);
   color: var(--danger);
 }
+
+.sa-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.sa-bar-list {
+  display: grid;
+  gap: 10px;
+}
+
+.sa-bar-row {
+  display: grid;
+  gap: 4px;
+}
+
+.sa-bar-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.sa-bar-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.sa-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+}
+
+.sa-bar-fill.ok {
+  background: var(--ok);
+}
+
+.sa-bar-fill.warn {
+  background: var(--warn);
+}
+
+.sa-bar-fill.danger {
+  background: var(--danger);
+}
+
+.sa-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sa-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--ok);
+  color: var(--ok);
+}
+
+.sa-chip.off {
+  border-color: var(--line);
+  color: var(--mute);
+  text-decoration: line-through;
+}
+
+.sa-subcard {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}

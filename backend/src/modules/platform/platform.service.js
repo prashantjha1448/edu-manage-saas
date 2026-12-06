@@ -26,20 +26,28 @@ import {
   findErrorEvents,
   findPlatformAdminByEmail,
   findPlatformAdminById,
+  findPlatformAnalyticsOverview,
   findPlatformRefreshTokenByHash,
+  findSchoolBillingHistory,
+  findSchoolFullDetails,
   findSchoolInquiries,
   findSchoolUsageAndSnapshots,
   findSupportAccessLogs,
   findSupportSchoolReadOnlyView,
+  findSupportTickets,
   insertSupportAccessLog,
+  insertSupportTicket,
   patchSchoolLicenseStatus,
   provisionSchoolFromInquiryTx,
+  recordSchoolPurchaseTx,
   revokeAllPlatformRefreshTokens,
   revokePlatformRefreshToken,
   savePlatformRefreshToken,
   setPlatformAdminTotpSecret,
   updatePlatformAdminLastLogin,
+  updateSchoolAccountManager,
   updateSchoolInquiryStatus,
+  updateSupportTicket,
   upsertSchoolLicense,
 } from './platform.repository.js';
 
@@ -71,9 +79,17 @@ const defaultDeps = {
   findSchoolUsageAndSnapshots,
   captureSchoolUsageSnapshot,
   findErrorEvents,
+  findPlatformAnalyticsOverview,
+  findSchoolBillingHistory,
+  findSchoolFullDetails,
   insertSupportAccessLog,
+  insertSupportTicket,
   findSupportAccessLogs,
   findSupportSchoolReadOnlyView,
+  findSupportTickets,
+  recordSchoolPurchaseTx,
+  updateSchoolAccountManager,
+  updateSupportTicket,
   invalidateCache,
   loginLockout,
 };
@@ -388,3 +404,64 @@ export const getSupportSchoolView = async (
 
 export const listSupportLogs = async (filters, deps = defaultDeps) =>
   deps.findSupportAccessLogs(filters);
+
+export const getPlatformAnalyticsOverview = async (deps = defaultDeps) =>
+  deps.findPlatformAnalyticsOverview();
+
+export const getSchoolFullDetails = async (schoolId, deps = defaultDeps) =>
+  deps.findSchoolFullDetails(schoolId);
+
+export const assignSchoolAccountManager = async (params, deps = defaultDeps) =>
+  deps.updateSchoolAccountManager({
+    schoolId: params.schoolId,
+    accountManagerAdminId: params.accountManagerAdminId ?? null,
+    accountManagerName: params.accountManagerName.trim(),
+    accountManagerEmail: params.accountManagerEmail
+      ? normalizeEmail(params.accountManagerEmail)
+      : null,
+    accountManagerPhone: params.accountManagerPhone
+      ? normalizePhone(params.accountManagerPhone)
+      : null,
+  });
+
+const generateInvoiceNumber = () => {
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `INV-${new Date().getFullYear()}-${rand}`;
+};
+
+const generateTicketCode = () => {
+  const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `TKT-${new Date().getFullYear()}-${rand}`;
+};
+
+export const recordSchoolPurchase = async (params, deps = defaultDeps) => {
+  if (
+    params.billingPeriodStart &&
+    params.billingPeriodEnd &&
+    new Date(params.billingPeriodEnd) < new Date(params.billingPeriodStart)
+  ) {
+    throw new ApiError(400, 'billingPeriodEnd must be on or after billingPeriodStart');
+  }
+
+  const purchase = await deps.recordSchoolPurchaseTx({
+    ...params,
+    invoiceNumber: params.invoiceNumber?.trim() || generateInvoiceNumber(),
+  });
+  await (deps.invalidateCache || invalidateCache)(cacheKeys.schoolLicense(params.schoolId));
+  return purchase;
+};
+
+export const listSchoolPurchases = async (filters, deps = defaultDeps) =>
+  deps.findSchoolBillingHistory(filters);
+
+export const createSupportTicket = async (params, deps = defaultDeps) =>
+  deps.insertSupportTicket({
+    ...params,
+    ticketCode: generateTicketCode(),
+  });
+
+export const listSupportTickets = async (filters, deps = defaultDeps) =>
+  deps.findSupportTickets(filters);
+
+export const modifySupportTicket = async (params, deps = defaultDeps) =>
+  deps.updateSupportTicket(params);

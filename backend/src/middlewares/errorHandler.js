@@ -49,11 +49,15 @@ export const errorHandler = (err, req, res, _next) => {
 
   if (statusCode >= 500) {
     const safeMsg = sanitizeLogMessage(err?.message || 'Unexpected error');
+    const rawSchoolId = req?.schoolId ?? req?.params?.schoolId;
+    const numericSchoolId = Number(rawSchoolId);
+    const resolvedSchoolId =
+      Number.isInteger(numericSchoolId) && numericSchoolId > 0 ? numericSchoolId : null;
     console.error('[ERROR]', safeMsg);
     if (process.env.NODE_ENV !== 'test') {
       Promise.resolve(
         recordErrorEvent({
-          schoolId: req?.schoolId ?? null,
+          schoolId: resolvedSchoolId,
           route: req?.originalUrl || req?.url || 'unknown',
           method: req?.method || 'GET',
           statusCode,

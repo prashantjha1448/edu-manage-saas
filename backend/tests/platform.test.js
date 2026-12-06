@@ -22,9 +22,15 @@ import {
   createRequireFeature,
 } from '../src/middlewares/license.middleware.js';
 import {
+  assignSchoolAccountManager,
+  createSupportTicket,
+  getPlatformAnalyticsOverview,
+  getSchoolFullDetails,
   getSupportSchoolView,
   loginPlatformAdminWithPassword,
+  modifySupportTicket,
   provisionSchoolFromInquiry,
+  recordSchoolPurchase,
   submitSchoolInquiry,
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
@@ -124,11 +130,18 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       savePlatformRefreshToken: async (entry) => refreshStore.push(entry),
     };
 
-    // 1. Password login must return MFA challenge ONLY, never access token
+    // 1. Password login must return MFA challenge ONLY when bypass disabled
+    const savedBypass = process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+    process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = 'false';
     const challenge = await loginPlatformAdminWithPassword(
       { email: 'owner@schoolhub.example', password: 'PlatformPass@123' },
       deps
     );
+    if (savedBypass === undefined) {
+      delete process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS;
+    } else {
+      process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = savedBypass;
+    }
     assert.equal(challenge.requires2fa, true);
     assert.ok(challenge.mfaToken);
     assert.equal(challenge.accessToken, undefined);
@@ -369,6 +382,117 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       headers: { Authorization: `Bearer ${schoolTokOnPlatform}` },
     });
     assert.equal(crossToken.status, 401);
+
+    const unauthAnalytics = await fetch(`${baseUrl}/api/v1/platform/analytics/overview`);
+    assert.equal(unauthAnalytics.status, 401);
+
+    const unauthSchoolTickets = await fetch(`${baseUrl}/api/v1/schools/1/admin/support-tickets`);
+    assert.equal(unauthSchoolTickets.status, 401);
+  });
+
+  it('handles analytics, school details, account managers, UPI/card/cash billing, and support tickets', async () => {
+    let invalidatedKey = null;
+    const managerPayload = [];
+    const purchaseCalls = [];
+    const ticketRows = [];
+
+    const updatedManager = await assignSchoolAccountManager(
+      {
+        schoolId: 9,
+        accountManagerAdminId: 7,
+        accountManagerName: 'Riya Sharma',
+        accountManagerEmail: 'RIYA@SchoolHub.Example',
+        accountManagerPhone: '+91 9876543210',
+      },
+      {
+        updateSchoolAccountManager: async (args) => {
+          managerPayload.push(args);
+          return args;
+        },
+      }
+    );
+    assert.equal(updatedManager.accountManagerEmail, 'riya@schoolhub.example');
+    assert.equal(managerPayload.length, 1);
+
+    await assert.rejects(
+      () =>
+        recordSchoolPurchase({
+          schoolId: 9,
+          amountPaise: 1500000,
+          paymentMode: 'upi',
+          billingPeriodStart: '2026-12-10T00:00:00Z',
+          billingPeriodEnd: '2026-12-01T00:00:00Z',
+          recordedBy: 7,
+        }),
+      { statusCode: 400 }
+    );
+
+    const purchase = await recordSchoolPurchase(
+      {
+        schoolId: 9,
+        planCode: 'growth',
+        amountPaise: 2499900,
+        paymentMode: 'upi',
+        paymentReference: 'UTR998877',
+        nextDueAt: '2027-12-06T00:00:00Z',
+        nextDueAmountPaise: 2499900,
+        recordedBy: 7,
+      },
+      {
+        recordSchoolPurchaseTx: async (args) => {
+          purchaseCalls.push(args);
+          return { id: 42, ...args };
+        },
+        invalidateCache: async (key) => {
+          invalidatedKey = key;
+        },
+      }
+    );
+    assert.match(purchase.invoiceNumber, /^INV-\d{4}-[A-F0-9]{6}$/);
+    assert.equal(purchaseCalls[0].paymentMode, 'upi');
+    assert.equal(invalidatedKey, 'school:9:license');
+
+    const createdTicket = await createSupportTicket(
+      {
+        schoolId: 9,
+        raisedByName: 'Principal Verma',
+        category: 'bug',
+        priority: 'high',
+        subject: 'Attendance export failing',
+        description: 'CSV export gave HTTP 500 for Class 8.',
+      },
+      {
+        insertSupportTicket: async (args) => {
+          ticketRows.push(args);
+          return { id: 101, status: 'open', ...args };
+        },
+      }
+    );
+    assert.match(createdTicket.ticketCode, /^TKT-\d{4}-[A-F0-9]{6}$/);
+
+    const resolvedTicket = await modifySupportTicket(
+      {
+        ticketId: 101,
+        status: 'resolved',
+        resolutionNotes: 'Patched CSV character escaping',
+      },
+      {
+        updateSupportTicket: async (args) => ({ id: args.ticketId, status: args.status }),
+      }
+    );
+    assert.equal(resolvedTicket.status, 'resolved');
+
+    const overview = await getPlatformAnalyticsOverview({
+      findPlatformAnalyticsOverview: async () => ({
+        schoolsSummary: { totalSchools: 4, activeSchools: 3, inactiveSchools: 1 },
+      }),
+    });
+    assert.equal(overview.schoolsSummary.inactiveSchools, 1);
+
+    const details = await getSchoolFullDetails(9, {
+      findSchoolFullDetails: async (id) => ({ school: { id, code: 'DPS-PATNA' }, admins: [] }),
+    });
+    assert.equal(details.school.code, 'DPS-PATNA');
   });
 
   it(
@@ -420,6 +544,28 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
         await client.query(
           `INSERT INTO error_events (school_id, route, method, status_code, message)
            VALUES ($1, '/api/v1/schools/tmp', 'GET', 500, 'Synthetic error test')`,
+          [schoolId]
+        );
+
+        const sql031 = fs.readFileSync(
+          new URL('../src/sql/031_superadmin_billing_tickets_managers.sql', import.meta.url),
+          'utf8'
+        );
+        await client.query(sql031);
+
+        await client.query(
+          `INSERT INTO school_billing_history (
+             school_id, invoice_number, amount_paise, payment_mode, payment_status, recorded_by
+           )
+           VALUES ($1, 'INV-TMP-001', 1999900, 'upi', 'paid', $2)`,
+          [schoolId, paId]
+        );
+
+        await client.query(
+          `INSERT INTO support_tickets (
+             ticket_code, school_id, raised_by_name, category, priority, subject, description
+           )
+           VALUES ('TKT-TMP-001', $1, 'Tmp Principal', 'bug', 'critical', 'Sync crash', 'App crashed on submit')`,
           [schoolId]
         );
       } finally {

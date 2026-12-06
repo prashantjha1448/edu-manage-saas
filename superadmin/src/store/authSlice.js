@@ -39,7 +39,7 @@ const initialState = {
   accessToken: null,
   devBypassNotice: false,
   loading: true,
-  activeTab: 'schools',
+  activeTab: 'overview',
   selectedSchoolId: '',
 };
 

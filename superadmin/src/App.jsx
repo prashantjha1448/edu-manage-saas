@@ -1,6 +1,17 @@
 import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Activity, Building2, Inbox, LogOut, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
+import {
+  BarChart3,
+  Building2,
+  CreditCard,
+  Inbox,
+  LogOut,
+  Monitor,
+  Moon,
+  ShieldCheck,
+  Sun,
+  Ticket,
+} from 'lucide-react';
 import { useTheme } from './context/ThemeContext.jsx';
 import {
   hydratePlatformSession,
@@ -14,14 +25,19 @@ import {
   useLogoutPlatformMutation,
 } from './store/platformApi.js';
 import LoginPage from './pages/LoginPage.jsx';
+import OverviewAnalyticsPanel from './components/OverviewAnalyticsPanel.jsx';
 import SchoolsLicensesPanel from './components/SchoolsLicensesPanel.jsx';
+import PurchasesPanel from './components/PurchasesPanel.jsx';
+import TicketsCrashesPanel from './components/TicketsCrashesPanel.jsx';
 import LeadsPanel from './components/LeadsPanel.jsx';
 import UsageErrorsSupportPanel from './components/UsageErrorsSupportPanel.jsx';
 
 const TABS = [
-  { id: 'schools', label: 'Schools & Licenses', icon: Building2 },
-  { id: 'leads', label: 'Demo Leads', icon: Inbox },
-  { id: 'support', label: 'Usage, Errors & Support', icon: Activity },
+  { id: 'overview', label: 'Overview & Analytics', icon: BarChart3 },
+  { id: 'schools', label: 'Schools & Features', icon: Building2 },
+  { id: 'billing', label: 'Billing & Purchases', icon: CreditCard },
+  { id: 'tickets', label: 'Tickets & Crashes', icon: Ticket },
+  { id: 'leads', label: 'Leads & Audit Support', icon: Inbox },
 ];
 
 const THEME_ICON = {
@@ -67,10 +83,6 @@ export default function App() {
     return <LoginPage />;
   }
 
-  const activeCount = schools.filter((s) => s.license_status === 'active').length;
-  const restrictedCount = schools.filter((s) =>
-    ['locked', 'expired', 'limited', 'grace'].includes(s.license_status),
-  ).length;
   const loadError = schoolsError || plansError;
   const ThemeIcon = THEME_ICON[theme] || Monitor;
 
@@ -124,25 +136,6 @@ export default function App() {
           </div>
         )}
 
-        <div className="sa-grid" style={{ marginBottom: 18 }}>
-          <div className="sa-kpi">
-            <span className="sa-muted">Total Tenant Schools</span>
-            <strong>{schools.length}</strong>
-          </div>
-          <div className="sa-kpi">
-            <span className="sa-muted">Active Licenses</span>
-            <strong>{activeCount}</strong>
-          </div>
-          <div className="sa-kpi">
-            <span className="sa-muted">Grace / Limited / Locked / Expired</span>
-            <strong>{restrictedCount}</strong>
-          </div>
-          <div className="sa-kpi">
-            <span className="sa-muted">Available Plans</span>
-            <strong>{plans.length}</strong>
-          </div>
-        </div>
-
         <nav className="sa-tabs" aria-label="Platform owner sections">
           {TABS.map((item) => {
             const Icon = item.icon;
@@ -161,6 +154,8 @@ export default function App() {
           })}
         </nav>
 
+        {activeTab === 'overview' && <OverviewAnalyticsPanel schools={schools} />}
+
         {activeTab === 'schools' && (
           <SchoolsLicensesPanel
             schools={schools}
@@ -173,9 +168,18 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'leads' && <LeadsPanel plans={plans} />}
+        {activeTab === 'billing' && <PurchasesPanel schools={schools} plans={plans} />}
 
-        {activeTab === 'support' && <UsageErrorsSupportPanel schools={schools} />}
+        {activeTab === 'tickets' && <TicketsCrashesPanel schools={schools} />}
+
+        {activeTab === 'leads' && (
+          <>
+            <LeadsPanel plans={plans} />
+            <div style={{ marginTop: 18 }}>
+              <UsageErrorsSupportPanel schools={schools} />
+            </div>
+          </>
+        )}
       </main>
     </>
   );

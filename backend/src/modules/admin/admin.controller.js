@@ -15,6 +15,14 @@ import {
   updateTeacherSchema,
 } from './admin.schema.js';
 import {
+  listTicketsQuerySchema,
+  schoolCreateTicketSchema,
+} from '../platform/platform.schema.js';
+import {
+  createSupportTicket,
+  listSupportTickets,
+} from '../platform/platform.service.js';
+import {
   fetchApplications,
   fetchAuditLogs,
   fetchDashboardStats,
@@ -149,4 +157,27 @@ export const getAuditLogs = async (req, res) => {
     offset: toOffset(page, limit),
   });
   res.status(200).json({ success: true, data });
+};
+
+export const getAdminSupportTickets = async (req, res) => {
+  const { status, priority, limit } = listTicketsQuerySchema.parse(req.query);
+  const data = await listSupportTickets({
+    schoolId: req.schoolId,
+    status,
+    priority,
+    limit,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postAdminSupportTicket = async (req, res) => {
+  const body = schoolCreateTicketSchema.parse(req.body);
+  const data = await createSupportTicket({
+    ...body,
+    schoolId: req.schoolId,
+    raisedByUserId: req.user.id,
+    raisedByName: req.user.name,
+    raisedByContact: req.user.email || req.user.phone || null,
+  });
+  res.status(201).json({ success: true, data });
 };

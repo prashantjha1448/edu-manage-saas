@@ -163,3 +163,72 @@ export const listErrorsQuerySchema = z.object({
   statusCode: z.coerce.number().int().min(400).max(599).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
+
+export const updateAccountManagerSchema = z.object({
+  accountManagerAdminId: z.coerce.number().int().positive().nullable().optional(),
+  accountManagerName: z.string().trim().min(2).max(120),
+  accountManagerEmail: z
+    .union([z.string().trim().email().max(150), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+  accountManagerPhone: z
+    .union([z.string().trim().min(7).max(30), z.literal('')])
+    .optional()
+    .transform((v) => (v === '' ? null : v)),
+});
+
+export const recordPurchaseSchema = z.object({
+  planCode: z.string().trim().min(2).max(40).optional(),
+  invoiceNumber: z.string().trim().min(3).max(64).optional(),
+  amountPaise: z.coerce.number().int().min(0).max(1000000000),
+  paymentMode: z.enum(['upi', 'card', 'cash', 'bank_transfer']),
+  paymentStatus: z.enum(['paid', 'pending', 'failed', 'refunded']).default('paid'),
+  paymentReference: z.string().trim().max(120).optional(),
+  billingPeriodStart: isoDateTime.optional(),
+  billingPeriodEnd: isoDateTime.optional(),
+  paidAt: isoDateTime.optional(),
+  nextDueAt: isoDateTime.nullable().optional(),
+  nextDueAmountPaise: z.coerce.number().int().min(0).max(1000000000).nullable().optional(),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+export const listPurchasesQuerySchema = z.object({
+  schoolId: z.coerce.number().int().positive().optional(),
+  paymentMode: z.enum(['upi', 'card', 'cash', 'bank_transfer']).optional(),
+  paymentStatus: z.enum(['paid', 'pending', 'failed', 'refunded']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const ticketParamSchema = z.object({
+  ticketId: z.coerce.number().int().positive(),
+});
+
+export const createTicketSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  raisedByName: z.string().trim().min(2).max(120),
+  raisedByContact: z.string().trim().max(150).optional(),
+  category: z.enum(['bug', 'billing', 'feature', 'access', 'other']).default('bug'),
+  priority: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
+  subject: z.string().trim().min(4).max(200),
+  description: z.string().trim().min(5).max(3000),
+});
+
+export const schoolCreateTicketSchema = createTicketSchema.omit({
+  schoolId: true,
+  raisedByName: true,
+  raisedByContact: true,
+});
+
+export const listTicketsQuerySchema = z.object({
+  schoolId: z.coerce.number().int().positive().optional(),
+  status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
+  priority: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const updateTicketSchema = z.object({
+  status: z.enum(['open', 'in_progress', 'resolved', 'closed']).optional(),
+  priority: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+  assignedToPlatformAdminId: z.coerce.number().int().positive().nullable().optional(),
+  resolutionNotes: z.string().trim().max(2000).nullable().optional(),
+});

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
-import { setActiveTab, setSelectedSchoolId } from '../store/authSlice.js';
+import { useDispatch, useSelector } from 'react-redux';
+import { Eye, Lock, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { selectPlatformAuth, setSelectedSchoolId } from '../store/authSlice.js';
 import {
   formatApiError,
   useCreateSchoolAdminMutation,
@@ -11,12 +11,16 @@ import {
 } from '../store/platformApi.js';
 import {
   compactObject,
-  formatDateTime,
+  extractFeatureEntries,
+  formatDateOnly,
+  formatInr,
   normalizeSlug,
+  paymentModeLabel,
   statusTone,
   toIsoOrUndefined,
   toLocalInputValue,
 } from '../utils/formatters.js';
+import SchoolDetailPanel from './SchoolDetailPanel.jsx';
 
 const LICENSE_STATUSES = ['active', 'grace', 'limited', 'expired', 'locked'];
 
@@ -48,6 +52,7 @@ function buildInitialFeatureFlags(planFeatures, existingFlags) {
 
 export default function SchoolsLicensesPanel({ schools, plans, loading, onReload }) {
   const dispatch = useDispatch();
+  const { selectedSchoolId } = useSelector(selectPlatformAuth);
 
   const [createSchool, { isLoading: creatingSchool }] = useCreateSchoolMutation();
   const [updateLicense, { isLoading: savingLicense }] = useUpdateLicenseMutation();
@@ -57,6 +62,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
   const busy = creatingSchool || savingLicense || patchingStatus || addingAdmin;
 
   const [banner, setBanner] = useState(null);
+  const [detailSchoolId, setDetailSchoolId] = useState(selectedSchoolId || '');
+  const [searchText, setSearchText] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [createForm, setCreateForm] = useState({
     schoolName: '',
@@ -229,8 +236,33 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
     ? collectFeatureKeys(selectedPlan?.features, licenseForm.featureFlags)
     : [];
 
+  const filteredSchools = schools.filter((s) => {
+    const q = searchText.trim().toLowerCase();
+    if (!q) return true;
+    return [s.name, s.code, s.slug, s.city, s.account_manager_name, s.primary_admin_name]
+      .filter(Boolean)
+      .some((val) => String(val).toLowerCase().includes(q));
+  });
+
+  if (detailSchoolId) {
+    return (
+      <section aria-label="School Full Details">
+        <SchoolDetailPanel
+          schoolId={detailSchoolId}
+          plans={plans}
+          onClose={() => setDetailSchoolId('')}
+          onEditLicense={(sch) => {
+            setDetailSchoolId('');
+            openLicenseEditor(sch);
+          }}
+          onQuickStatus={handleQuickStatus}
+        />
+      </section>
+    );
+  }
+
   return (
-    <section aria-label="Schools and Licenses">
+    <section aria-label="Schools, Handlers and Provided Features">
       {banner && (
         <div className={`sa-banner ${banner.type}`} role="status" aria-live="polite">
           {banner.text}
@@ -240,12 +272,19 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
       <div className="sa-card">
         <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: 19 }}>Tenant Schools &amp; Licenses</h2>
+            <h2 style={{ margin: 0, fontSize: 19 }}>Tenant Schools, Handlers &amp; Provided Features</h2>
             <p className="sa-muted" style={{ margin: '4px 0 0' }}>
-              Provision schools, assign time-bound licenses, toggle feature flags, or lock tenants.
+              See which team member &amp; school admin handles each school, provided feature flags, dues, and open issues.
             </p>
           </div>
           <div className="sa-actions">
+            <input
+              aria-label="Search schools, codes, handlers"
+              placeholder="Search school / handler…"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              style={{ minHeight: 38, padding: '6px 12px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
+            />
             <button type="button" className="sa-btn" onClick={onReload} disabled={loading || busy}>
               <RefreshCw size={15} aria-hidden="true" />
               Refresh
@@ -268,40 +307,19 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
             <div className="sa-form-row">
               <div className="sa-field">
                 <label htmlFor="cs-name">School Name</label>
-                <input
-                  id="cs-name"
-                  required
-                  value={createForm.schoolName}
-                  onChange={(e) => setCreateForm({ ...createForm, schoolName: e.target.value })}
-                />
+                <input id="cs-name" required value={createForm.schoolName} onChange={(e) => setCreateForm({ ...createForm, schoolName: e.target.value })} />
               </div>
               <div className="sa-field">
                 <label htmlFor="cs-code">School Code</label>
-                <input
-                  id="cs-code"
-                  required
-                  placeholder="e.g. DPS-PATNA"
-                  value={createForm.schoolCode}
-                  onChange={(e) => setCreateForm({ ...createForm, schoolCode: e.target.value.toUpperCase() })}
-                />
+                <input id="cs-code" required placeholder="e.g. DPS-PATNA" value={createForm.schoolCode} onChange={(e) => setCreateForm({ ...createForm, schoolCode: e.target.value.toUpperCase() })} />
               </div>
               <div className="sa-field">
                 <label htmlFor="cs-slug">Subdomain Slug</label>
-                <input
-                  id="cs-slug"
-                  required
-                  placeholder="e.g. dps-patna"
-                  value={createForm.slug}
-                  onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value })}
-                />
+                <input id="cs-slug" required placeholder="e.g. dps-patna" value={createForm.slug} onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value })} />
               </div>
               <div className="sa-field">
                 <label htmlFor="cs-plan">Plan</label>
-                <select
-                  id="cs-plan"
-                  value={createForm.planCode}
-                  onChange={(e) => setCreateForm({ ...createForm, planCode: e.target.value })}
-                >
+                <select id="cs-plan" value={createForm.planCode} onChange={(e) => setCreateForm({ ...createForm, planCode: e.target.value })}>
                   {plans.map((p) => (
                     <option key={p.code} value={p.code}>
                       {p.name} ({p.default_max_students} students)
@@ -351,22 +369,18 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
 
             <div className="sa-form-row">
               <div className="sa-field">
-                <label htmlFor="cs-starts">License Start (optional, local time)</label>
+                <label htmlFor="cs-starts">License Start (optional)</label>
                 <input id="cs-starts" type="datetime-local" value={createForm.startsAt} onChange={(e) => setCreateForm({ ...createForm, startsAt: e.target.value })} />
               </div>
               <div className="sa-field">
-                <label htmlFor="cs-ends">License End (optional, local time)</label>
+                <label htmlFor="cs-ends">License End (optional)</label>
                 <input id="cs-ends" type="datetime-local" value={createForm.endsAt} onChange={(e) => setCreateForm({ ...createForm, endsAt: e.target.value })} />
               </div>
             </div>
 
             <div className="sa-actions">
-              <button type="submit" className="sa-btn primary" disabled={busy}>
-                Provision School
-              </button>
-              <button type="button" className="sa-btn" onClick={() => setShowCreateForm(false)} disabled={busy}>
-                Cancel
-              </button>
+              <button type="submit" className="sa-btn primary" disabled={busy}>Provision School</button>
+              <button type="button" className="sa-btn" onClick={() => setShowCreateForm(false)} disabled={busy}>Cancel</button>
             </div>
           </form>
         )}
@@ -375,100 +389,132 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
           <table className="sa-table">
             <thead>
               <tr>
-                <th>School</th>
-                <th>Domain / Slug</th>
-                <th>Plan &amp; Limits</th>
-                <th>Status</th>
-                <th>Ends At</th>
+                <th>School &amp; Slug</th>
+                <th>Account Handlers</th>
+                <th>Provided Features</th>
                 <th>Users</th>
+                <th>Next Due &amp; Last Payment</th>
+                <th>Health / Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {schools.length === 0 ? (
+              {filteredSchools.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="sa-muted">
-                    {loading ? 'Loading schools…' : 'No tenant schools found yet.'}
+                    {loading ? 'Loading schools…' : 'No matching tenant schools found.'}
                   </td>
                 </tr>
               ) : (
-                schools.map((school) => (
-                  <tr key={school.id}>
-                    <td>
-                      <strong>{school.name}</strong>
-                      <div className="sa-muted">
-                        {school.code}
-                        {school.city ? ` · ${school.city}` : ''}
-                        {school.board ? ` · ${school.board}` : ''}
-                      </div>
-                    </td>
-                    <td>
-                      <div>{school.slug || '—'}</div>
-                      {school.custom_domain && <div className="sa-muted">{school.custom_domain}</div>}
-                    </td>
-                    <td>
-                      <div>{school.plan_name || school.plan_code || 'Unassigned'}</div>
-                      <div className="sa-muted">
-                        Max {school.max_students ?? '—'} students · {school.max_storage_mb ?? '—'} MB
-                      </div>
-                    </td>
-                    <td>
-                      <span className={`sa-badge ${statusTone(school.license_status)}`}>
-                        {school.license_status || 'none'}
-                      </span>
-                    </td>
-                    <td>{formatDateTime(school.license_ends_at)}</td>
-                    <td>
-                      <div>{school.active_students ?? 0} students</div>
-                      <div className="sa-muted">{school.active_teachers ?? 0} teachers</div>
-                    </td>
-                    <td>
-                      <div className="sa-actions">
-                        <button type="button" className="sa-btn" onClick={() => openLicenseEditor(school)} disabled={busy}>
-                          <SlidersHorizontal size={14} aria-hidden="true" />
-                          License
-                        </button>
-                        <button
-                          type="button"
-                          className="sa-btn"
-                          onClick={() => {
-                            setAdminTargetSchool(school);
-                            setEditingSchool(null);
-                          }}
-                          disabled={busy}
-                        >
-                          <UserPlus size={14} aria-hidden="true" />
-                          Admin
-                        </button>
-                        {school.license_status !== 'locked' ? (
-                          <button type="button" className="sa-btn danger" onClick={() => handleQuickStatus(school, 'locked')} disabled={busy}>
-                            <Lock size={14} aria-hidden="true" />
-                            Lock
+                filteredSchools.map((school) => {
+                  const enabledFeatures = extractFeatureEntries(school.feature_flags).filter((f) => f.enabled);
+                  return (
+                    <tr key={school.id}>
+                      <td>
+                        <strong>{school.name}</strong>
+                        <div className="sa-muted">
+                          {school.code} · {school.slug || '—'}
+                        </div>
+                        <div className="sa-muted">
+                          {[school.board, school.city, school.state].filter(Boolean).join(' · ')}
+                        </div>
+                      </td>
+                      <td>
+                        <div>
+                          <strong>Mgr:</strong> {school.account_manager_name || 'Unassigned'}
+                        </div>
+                        <div className="sa-muted">
+                          <strong>Admin ({school.school_admins_count ?? 0}):</strong>{' '}
+                          {school.primary_admin_name || '—'}
+                          {school.primary_admin_contact ? ` (${school.primary_admin_contact})` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="sa-muted" style={{ marginBottom: 4 }}>
+                          {school.plan_name || school.plan_code || 'Unassigned'}
+                        </div>
+                        <div className="sa-chips">
+                          {enabledFeatures.length === 0 ? (
+                            <span className="sa-muted">—</span>
+                          ) : (
+                            enabledFeatures.map((f) => (
+                              <span key={f.key} className="sa-chip">{f.key}</span>
+                            ))
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div><strong>{school.active_students ?? 0}</strong> / {school.max_students ?? '—'} students</div>
+                        <div className="sa-muted">{school.active_teachers ?? 0}T · {school.active_staff ?? 0}St</div>
+                      </td>
+                      <td>
+                        <div>
+                          Due: <strong>{formatDateOnly(school.next_due_at || school.license_ends_at)}</strong>
+                          {school.next_due_amount_paise != null ? ` (${formatInr(school.next_due_amount_paise)})` : ''}
+                        </div>
+                        <div className="sa-muted">
+                          Last:{' '}
+                          {school.last_paid_at
+                            ? `${formatInr(school.last_amount_paise)} via ${paymentModeLabel(school.last_payment_mode)}`
+                            : 'No purchase logged'}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`sa-badge ${statusTone(school.license_status)}`}>
+                          {school.license_status || 'none'}
+                        </span>
+                        <div className="sa-muted" style={{ marginTop: 4 }}>
+                          Tickets: {school.open_tickets_count ?? 0} · 7d Crashes: {school.crashes_7d_count ?? 0}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="sa-actions">
+                          <button
+                            type="button"
+                            className="sa-btn primary"
+                            onClick={() => {
+                              dispatch(setSelectedSchoolId(school.id));
+                              setDetailSchoolId(String(school.id));
+                            }}
+                          >
+                            <Eye size={14} aria-hidden="true" />
+                            Details
                           </button>
-                        ) : (
-                          <button type="button" className="sa-btn primary" onClick={() => handleQuickStatus(school, 'active')} disabled={busy}>
-                            Unlock
+                          <button type="button" className="sa-btn" onClick={() => openLicenseEditor(school)} disabled={busy}>
+                            <SlidersHorizontal size={14} aria-hidden="true" />
+                            License
                           </button>
-                        )}
-                        <button type="button" className="sa-btn" onClick={() => handleQuickStatus(school, 'limited')} disabled={busy}>
-                          <ShieldAlert size={14} aria-hidden="true" />
-                          Limit
-                        </button>
-                        <button
-                          type="button"
-                          className="sa-btn"
-                          onClick={() => {
-                            dispatch(setSelectedSchoolId(school.id));
-                            dispatch(setActiveTab('support'));
-                          }}
-                          disabled={busy}
-                        >
-                          Inspect
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          <button
+                            type="button"
+                            className="sa-btn"
+                            onClick={() => {
+                              setAdminTargetSchool(school);
+                              setEditingSchool(null);
+                            }}
+                            disabled={busy}
+                          >
+                            <UserPlus size={14} aria-hidden="true" />
+                            Admin
+                          </button>
+                          {school.license_status !== 'locked' ? (
+                            <button type="button" className="sa-btn danger" onClick={() => handleQuickStatus(school, 'locked')} disabled={busy}>
+                              <Lock size={14} aria-hidden="true" />
+                              Lock
+                            </button>
+                          ) : (
+                            <button type="button" className="sa-btn primary" onClick={() => handleQuickStatus(school, 'active')} disabled={busy}>
+                              Unlock
+                            </button>
+                          )}
+                          <button type="button" className="sa-btn" onClick={() => handleQuickStatus(school, 'limited')} disabled={busy}>
+                            <ShieldAlert size={14} aria-hidden="true" />
+                            Limit
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -478,99 +524,51 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
       {editingSchool && licenseForm && (
         <form className="sa-card sa-form" onSubmit={handleSaveLicense}>
           <h3 style={{ margin: 0, fontSize: 17 }}>
-            Edit License — {editingSchool.name} ({editingSchool.code})
+            Edit License &amp; Provided Features — {editingSchool.name} ({editingSchool.code})
           </h3>
           <div className="sa-form-row">
             <div className="sa-field">
               <label htmlFor="lic-plan">Plan</label>
-              <select
-                id="lic-plan"
-                value={licenseForm.planCode}
-                onChange={(e) => handlePlanChange(e.target.value)}
-              >
+              <select id="lic-plan" value={licenseForm.planCode} onChange={(e) => handlePlanChange(e.target.value)}>
                 {plans.map((p) => (
-                  <option key={p.code} value={p.code}>
-                    {p.name}
-                  </option>
+                  <option key={p.code} value={p.code}>{p.name}</option>
                 ))}
               </select>
             </div>
             <div className="sa-field">
               <label htmlFor="lic-status">Status</label>
-              <select
-                id="lic-status"
-                value={licenseForm.status}
-                onChange={(e) => setLicenseForm({ ...licenseForm, status: e.target.value })}
-              >
+              <select id="lic-status" value={licenseForm.status} onChange={(e) => setLicenseForm({ ...licenseForm, status: e.target.value })}>
                 {LICENSE_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
+                  <option key={st} value={st}>{st}</option>
                 ))}
               </select>
             </div>
             <div className="sa-field">
               <label htmlFor="lic-students">Max Students</label>
-              <input
-                id="lic-students"
-                type="number"
-                min={1}
-                required
-                value={licenseForm.maxStudents}
-                onChange={(e) => setLicenseForm({ ...licenseForm, maxStudents: e.target.value })}
-              />
+              <input id="lic-students" type="number" min={1} required value={licenseForm.maxStudents} onChange={(e) => setLicenseForm({ ...licenseForm, maxStudents: e.target.value })} />
             </div>
             <div className="sa-field">
               <label htmlFor="lic-storage">Max Storage (MB)</label>
-              <input
-                id="lic-storage"
-                type="number"
-                min={100}
-                required
-                value={licenseForm.maxStorageMb}
-                onChange={(e) => setLicenseForm({ ...licenseForm, maxStorageMb: e.target.value })}
-              />
+              <input id="lic-storage" type="number" min={100} required value={licenseForm.maxStorageMb} onChange={(e) => setLicenseForm({ ...licenseForm, maxStorageMb: e.target.value })} />
             </div>
           </div>
 
           <div className="sa-form-row">
             <div className="sa-field">
               <label htmlFor="lic-start">Starts At</label>
-              <input
-                id="lic-start"
-                type="datetime-local"
-                required
-                value={licenseForm.startsAt}
-                onChange={(e) => setLicenseForm({ ...licenseForm, startsAt: e.target.value })}
-              />
+              <input id="lic-start" type="datetime-local" required value={licenseForm.startsAt} onChange={(e) => setLicenseForm({ ...licenseForm, startsAt: e.target.value })} />
             </div>
             <div className="sa-field">
               <label htmlFor="lic-end">Ends At</label>
-              <input
-                id="lic-end"
-                type="datetime-local"
-                required
-                value={licenseForm.endsAt}
-                onChange={(e) => setLicenseForm({ ...licenseForm, endsAt: e.target.value })}
-              />
+              <input id="lic-end" type="datetime-local" required value={licenseForm.endsAt} onChange={(e) => setLicenseForm({ ...licenseForm, endsAt: e.target.value })} />
             </div>
             <div className="sa-field">
               <label htmlFor="lic-grace">Grace Ends At (optional)</label>
-              <input
-                id="lic-grace"
-                type="datetime-local"
-                value={licenseForm.graceEndsAt}
-                onChange={(e) => setLicenseForm({ ...licenseForm, graceEndsAt: e.target.value })}
-              />
+              <input id="lic-grace" type="datetime-local" value={licenseForm.graceEndsAt} onChange={(e) => setLicenseForm({ ...licenseForm, graceEndsAt: e.target.value })} />
             </div>
             <div className="sa-field">
               <label htmlFor="lic-reason">Status Reason (optional)</label>
-              <input
-                id="lic-reason"
-                placeholder="e.g. Annual renewal extended"
-                value={licenseForm.statusReason}
-                onChange={(e) => setLicenseForm({ ...licenseForm, statusReason: e.target.value })}
-              />
+              <input id="lic-reason" placeholder="e.g. Annual renewal extended" value={licenseForm.statusReason} onChange={(e) => setLicenseForm({ ...licenseForm, statusReason: e.target.value })} />
             </div>
           </div>
 
@@ -604,27 +602,13 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
                 onChange={(e) => setCustomFlagName(e.target.value)}
                 style={{ minHeight: 38, padding: '6px 10px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--fg)' }}
               />
-              <button type="button" className="sa-btn" onClick={addCustomFeatureFlag}>
-                Add Flag
-              </button>
+              <button type="button" className="sa-btn" onClick={addCustomFeatureFlag}>Add Flag</button>
             </div>
           </div>
 
           <div className="sa-actions">
-            <button type="submit" className="sa-btn primary" disabled={busy}>
-              Save License
-            </button>
-            <button
-              type="button"
-              className="sa-btn"
-              onClick={() => {
-                setEditingSchool(null);
-                setLicenseForm(null);
-              }}
-              disabled={busy}
-            >
-              Cancel
-            </button>
+            <button type="submit" className="sa-btn primary" disabled={busy}>Save License</button>
+            <button type="button" className="sa-btn" onClick={() => { setEditingSchool(null); setLicenseForm(null); }} disabled={busy}>Cancel</button>
           </div>
         </form>
       )}
@@ -653,12 +637,8 @@ export default function SchoolsLicensesPanel({ schools, plans, loading, onReload
             </div>
           </div>
           <div className="sa-actions">
-            <button type="submit" className="sa-btn primary" disabled={busy}>
-              Create School Admin
-            </button>
-            <button type="button" className="sa-btn" onClick={() => setAdminTargetSchool(null)} disabled={busy}>
-              Cancel
-            </button>
+            <button type="submit" className="sa-btn primary" disabled={busy}>Create School Admin</button>
+            <button type="button" className="sa-btn" onClick={() => setAdminTargetSchool(null)} disabled={busy}>Cancel</button>
           </div>
         </form>
       )}

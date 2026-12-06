@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
 import { requireActiveLicense } from '../../middlewares/license.middleware.js';
+import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
+  getAdminSupportTickets,
   getApplications,
   getAuditLogs,
   getDashboard,
@@ -12,9 +14,27 @@ import {
   patchStaff,
   patchStudent,
   patchTeacher,
+  postAdminSupportTicket,
 } from './admin.controller.js';
 
 const router = Router({ mergeParams: true });
+
+const ticketLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  prefix: 'rl:school-support-ticket',
+  message: 'Too many support tickets submitted. Please try again shortly.',
+});
+
+// Allow authenticated school admins (even if license is locked) to contact platform support
+router.get('/support-tickets', authenticate, requireSchoolRole('admin'), getAdminSupportTickets);
+router.post(
+  '/support-tickets',
+  ticketLimiter,
+  authenticate,
+  requireSchoolRole('admin'),
+  postAdminSupportTicket
+);
 
 router.use(authenticate, requireSchoolRole('admin'), requireActiveLicense);
 
