@@ -1,12 +1,15 @@
 import fs from 'fs';
 import {
   adminUserParamSchema,
+  announcementParamSchema,
   applicationCheckParamSchema,
   completeApplicationSchema,
+  createAnnouncementSchema,
   createApplicationSchema,
   createInquirySchema,
   createPlanSchema,
   createPlatformSchoolSchema,
+  createPlatformStaffSchema,
   createSchoolAdminSchema,
   createTicketSchema,
   documentFileQuerySchema,
@@ -16,6 +19,7 @@ import {
   globalSearchQuerySchema,
   inquiryParamSchema,
   inviteParamSchema,
+  issueRefundSchema,
   licenseLifecycleSchema,
   listErrorsQuerySchema,
   listInquiriesQuerySchema,
@@ -25,24 +29,32 @@ import {
   platformLoginSchema,
   platformVerify2faSchema,
   provisionInquirySchema,
+  purchaseParamSchema,
   recordPurchaseSchema,
   recoverAdmin2faSchema,
   registerPrivateDocumentSchema,
+  resetStaff2faSchema,
   reviewDocumentSchema,
   revokeInviteSchema,
   schoolCheckParamSchema,
   schoolModuleOverrideSchema,
   schoolModuleParamSchema,
   schoolParamSchema,
+  securityAuditQuerySchema,
+  staffParamSchema,
   supportViewQuerySchema,
+  ticketMessageSchema,
   ticketParamSchema,
   transferPrimaryAdminSchema,
   updateAccountManagerSchema,
+  updateAnnouncementSchema,
   updateApplicationSchema,
   updateInquiryStatusSchema,
   updateLicenseStatusSchema,
   updatePlanSchema,
   updatePlatformSchoolSchema,
+  updatePlatformSettingsSchema,
+  updatePlatformStaffSchema,
   updateTicketSchema,
   updateVerificationCheckSchema,
   updateVerificationStatusSchema,
@@ -50,12 +62,15 @@ import {
   upsertModuleSchema,
 } from './platform.schema.js';
 import {
+  addTicketMessageForPlatform,
   applyLicenseLifecycleAction,
   assignOrUpdateSchoolLicense,
   assignSchoolAccountManager,
   completeVerifiedApplication,
   createAdminForSchool,
+  createAnnouncementForPlatform,
   createOnboardingApplication,
+  createPlatformStaffMember,
   createPrivateDocumentSignature,
   createSchoolForPlatform,
   createSubscriptionPlan,
@@ -64,7 +79,9 @@ import {
   exportSchoolDataForPlatform,
   getOnboardingApplicationDetails,
   getPlatformAnalyticsOverview,
+  getPlatformSecurityOverview,
   getPrivateDocumentSignedUrl,
+  getPurchaseGstInvoice,
   getRenewalRemindersOverview,
   getSchoolAdminGovernance,
   getSchoolAuditAndActivityLogs,
@@ -72,16 +89,21 @@ import {
   getSchoolLicenseHistory,
   getSchoolUsage,
   getSupportSchoolView,
+  getSystemSettings,
+  issuePurchaseRefund,
+  listAnnouncementsForPlatform,
   listCentralModules,
   listConfigurablePlans,
   listPlatformAdmins,
   listPlatformErrors,
   listPlatformNotifications,
   listPlatformSchoolsSummary,
+  listPlatformStaffDirectory,
   listSchoolInquiries,
   listSchoolPurchases,
   listSupportLogs,
   listSupportTickets,
+  listTicketMessagesForPlatform,
   loginPlatformAdminWithPassword,
   logoutPlatformAdmin,
   markInquiryStatus,
@@ -92,17 +114,21 @@ import {
   recoverSchoolAdmin2fa,
   refreshPlatformSession,
   registerPrivateDocument,
+  resetPlatformStaff2fa,
   resolvePrivateDocumentDownload,
   reviewPrivateDocument,
   revokeSchoolAdminInvite,
   saveCentralModule,
+  saveSystemSettings,
   searchPlatform,
   snapshotSchoolUsage,
   submitSchoolInquiry,
   transferPrimaryAdmin,
   transitionVerificationStatus,
+  updateAnnouncementForPlatform,
   updateLicenseStatus,
   updateOnboardingApplication,
+  updatePlatformStaffMember,
   updateSchoolProfileForPlatform,
   updateSubscriptionPlan,
   updateVerificationCheck,
@@ -188,6 +214,8 @@ export const platformMe = async (req, res) => {
       id: req.platformAdmin.id,
       name: req.platformAdmin.name,
       email: req.platformAdmin.email,
+      role: req.platformAdmin.role || 'owner',
+      permissions: req.platformAdmin.permissions || ['*'],
       lastLoginAt: req.platformAdmin.last_login_at,
     },
   });
@@ -711,4 +739,128 @@ export const getPrivateDocumentFile = async (req, res) => {
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
   return res.sendFile(filePath);
+};
+
+export const getPlatformStaff = async (_req, res) => {
+  const data = await listPlatformStaffDirectory();
+  res.status(200).json({ success: true, data });
+};
+
+export const postPlatformStaff = async (req, res) => {
+  const body = createPlatformStaffSchema.parse(req.body);
+  const data = await createPlatformStaffMember({
+    ...body,
+    createdByAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const patchPlatformStaff = async (req, res) => {
+  const { adminId } = staffParamSchema.parse(req.params);
+  const body = updatePlatformStaffSchema.parse(req.body);
+  const data = await updatePlatformStaffMember({
+    targetAdminId: adminId,
+    actorAdminId: req.platformAdmin.id,
+    ...body,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const postResetStaff2fa = async (req, res) => {
+  const { adminId } = staffParamSchema.parse(req.params);
+  const body = resetStaff2faSchema.parse(req.body);
+  const data = await resetPlatformStaff2fa({
+    targetAdminId: adminId,
+    actorAdminId: req.platformAdmin.id,
+    reason: body.reason,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getGstInvoice = async (req, res) => {
+  const { purchaseId } = purchaseParamSchema.parse(req.params);
+  const data = await getPurchaseGstInvoice(purchaseId);
+  res.status(200).json({ success: true, data });
+};
+
+export const postPurchaseRefund = async (req, res) => {
+  const { purchaseId } = purchaseParamSchema.parse(req.params);
+  const body = issueRefundSchema.parse(req.body);
+  const data = await issuePurchaseRefund({
+    purchaseId,
+    ...body,
+    actorAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getTicketMessages = async (req, res) => {
+  const { ticketId } = ticketParamSchema.parse(req.params);
+  const data = await listTicketMessagesForPlatform(ticketId);
+  res.status(200).json({ success: true, data });
+};
+
+export const postTicketMessage = async (req, res) => {
+  const { ticketId } = ticketParamSchema.parse(req.params);
+  const body = ticketMessageSchema.parse(req.body);
+  const data = await addTicketMessageForPlatform({
+    ticketId,
+    senderPlatformAdminId: req.platformAdmin.id,
+    senderName: req.platformAdmin.name,
+    message: body.message,
+    isInternalNote: body.isInternalNote,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const getAnnouncements = async (_req, res) => {
+  const data = await listAnnouncementsForPlatform();
+  res.status(200).json({ success: true, data });
+};
+
+export const postAnnouncement = async (req, res) => {
+  const body = createAnnouncementSchema.parse(req.body);
+  const data = await createAnnouncementForPlatform({
+    ...body,
+    actorAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const patchAnnouncement = async (req, res) => {
+  const { announcementId } = announcementParamSchema.parse(req.params);
+  const body = updateAnnouncementSchema.parse(req.body);
+  const data = await updateAnnouncementForPlatform({
+    announcementId,
+    ...body,
+    actorAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
+};
+
+export const getSecurityAudit = async (req, res) => {
+  const query = securityAuditQuerySchema.parse(req.query);
+  const data = await getPlatformSecurityOverview(query);
+  res.status(200).json({ success: true, data });
+};
+
+export const getPlatformSettingsController = async (_req, res) => {
+  const data = await getSystemSettings();
+  res.status(200).json({ success: true, data });
+};
+
+export const putPlatformSettingsController = async (req, res) => {
+  const body = updatePlatformSettingsSchema.parse(req.body);
+  const data = await saveSystemSettings({
+    ...body,
+    actorAdminId: req.platformAdmin.id,
+    ipAddress: req.ip,
+  });
+  res.status(200).json({ success: true, data });
 };

@@ -3,6 +3,8 @@ import { authenticate, requireSchoolRole } from '../../middlewares/auth.middlewa
 import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
+  getAdminAnnouncements,
+  getAdminSupportTicketMessages,
   getAdminSupportTickets,
   getApplications,
   getAuditLogs,
@@ -15,6 +17,7 @@ import {
   patchStudent,
   patchTeacher,
   postAdminSupportTicket,
+  postAdminSupportTicketMessage,
 } from './admin.controller.js';
 
 const router = Router({ mergeParams: true });
@@ -35,6 +38,20 @@ router.post(
   requireSchoolRole('admin'),
   postAdminSupportTicket
 );
+router.get(
+  '/support-tickets/:ticketId/messages',
+  authenticate,
+  requireSchoolRole('admin'),
+  getAdminSupportTicketMessages
+);
+router.post(
+  '/support-tickets/:ticketId/messages',
+  ticketLimiter,
+  authenticate,
+  requireSchoolRole('admin'),
+  postAdminSupportTicketMessage
+);
+router.get('/announcements', authenticate, requireSchoolRole('admin'), getAdminAnnouncements);
 
 router.use(authenticate, requireSchoolRole('admin'), requireActiveLicense);
 

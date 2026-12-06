@@ -4,14 +4,12 @@ import { ApiError } from '../../utils/ApiError.js';
 import { generateTotpSecret } from '../../utils/totp.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
 import { createInviteInTx } from './platform.invitations.repository.js';
-import {
-  insertPlatformAuditLogTx,
-  seedVerificationChecksTx,
-} from './platform.onboarding.repository.js';
+import { insertPlatformAuditLogTx, seedVerificationChecksTx } from './platform.onboarding.repository.js';
+import { computeGstBreakdown } from './platform.system.repository.js';
 
 export const findPlatformAdminByEmail = async (email, db = pool) => {
   const { rows } = await db.query(
-    `SELECT id, name, email, password_hash, totp_secret, totp_enabled, is_active, last_login_at
+    `SELECT id, name, email, role, password_hash, totp_secret, totp_enabled, is_active, last_login_at
      FROM platform_admins
      WHERE LOWER(email) = $1
      LIMIT 1`,
@@ -22,7 +20,7 @@ export const findPlatformAdminByEmail = async (email, db = pool) => {
 
 export const findPlatformAdminById = async (id, db = pool) => {
   const { rows } = await db.query(
-    `SELECT id, name, email, totp_secret, totp_enabled, is_active, last_login_at, created_at
+    `SELECT id, name, email, role, totp_secret, totp_enabled, is_active, last_login_at, created_at
      FROM platform_admins
      WHERE id = $1
      LIMIT 1`,
@@ -1399,10 +1397,24 @@ export const recordSchoolPurchaseTx = async ({
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const sch = await client.query(`SELECT id FROM schools WHERE id = $1`, [schoolId]);
+    const sch = await client.query(
+      `SELECT id, state, gstin FROM schools WHERE id = $1`,
+      [schoolId]
+    );
     if (!sch.rows[0]) {
       throw new ApiError(404, 'School not found');
     }
+
+    const settingsRes = await client
+      .query(`SELECT platform_gstin, platform_state FROM platform_settings WHERE id = 1 LIMIT 1`)
+      .catch(() => ({ rows: [] }));
+    const settings = settingsRes.rows[0] || {};
+    const gst = computeGstBreakdown({
+      amountPaise,
+      gstRateBps: 1800,
+      schoolState: sch.rows[0].state,
+      platformState: settings.platform_state || 'Bihar',
+    });
 
     const licRes = await client.query(
       `SELECT id, plan_id FROM school_licenses WHERE school_id = $1 LIMIT 1`,
@@ -1423,9 +1435,15 @@ export const recordSchoolPurchaseTx = async ({
       `INSERT INTO school_billing_history (
          school_id, license_id, plan_id, invoice_number, amount_paise, payment_mode,
          payment_status, payment_reference, billing_period_start, billing_period_end,
-         paid_at, next_due_at, notes, recorded_by
+         paid_at, next_due_at, notes, recorded_by,
+         taxable_amount_paise, gst_rate_bps, cgst_paise, sgst_paise, igst_paise,
+         school_gstin, platform_gstin
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::timestamptz, NOW()), $12, $13, $14)
+       VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+         COALESCE($11::timestamptz, NOW()), $12, $13, $14,
+         $15, $16, $17, $18, $19, $20, $21
+       )
        RETURNING *`,
       [
         schoolId,
@@ -1442,6 +1460,13 @@ export const recordSchoolPurchaseTx = async ({
         nextDueAt,
         notes,
         recordedBy,
+        gst.taxableAmountPaise,
+        gst.gstRateBps,
+        gst.cgstPaise,
+        gst.sgstPaise,
+        gst.igstPaise,
+        sch.rows[0].gstin || null,
+        settings.platform_gstin || null,
       ]
     );
 

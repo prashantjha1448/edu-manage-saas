@@ -73,8 +73,13 @@ export const platformApi = createApi({
     'Leads',
     'ApplicationDetails',
     'PlatformAdmins',
+    'PlatformStaff',
     'Purchases',
     'Tickets',
+    'TicketMessages',
+    'Announcements',
+    'SecurityAudit',
+    'PlatformSettings',
     'Usage',
     'Errors',
     'SupportLogs',
@@ -563,6 +568,118 @@ export const platformApi = createApi({
       transformResponse: (res) => res?.data,
       invalidatesTags: ['RenewalReminders'],
     }),
+
+    getPurchaseInvoice: builder.query({
+      query: (purchaseId) => `/platform/purchases/${purchaseId}/invoice`,
+      transformResponse: (res) => res?.data,
+    }),
+
+    issuePurchaseRefund: builder.mutation({
+      query: ({ purchaseId, ...body }) => ({
+        url: `/platform/purchases/${purchaseId}/refund`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Purchases', 'Schools', 'SchoolDetails', 'Analytics', 'SecurityAudit'],
+    }),
+
+    getTicketMessages: builder.query({
+      query: (ticketId) => `/platform/tickets/${ticketId}/messages`,
+      transformResponse: (res) => res?.data || { ticket: null, messages: [] },
+      providesTags: (_res, _err, ticketId) => [{ type: 'TicketMessages', id: ticketId }],
+    }),
+
+    addTicketMessage: builder.mutation({
+      query: ({ ticketId, ...body }) => ({
+        url: `/platform/tickets/${ticketId}/messages`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: (_res, _err, { ticketId }) => [
+        { type: 'TicketMessages', id: ticketId },
+        'Tickets',
+      ],
+    }),
+
+    getAnnouncements: builder.query({
+      query: () => '/platform/announcements',
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['Announcements'],
+    }),
+
+    createAnnouncement: builder.mutation({
+      query: (body) => ({ url: '/platform/announcements', method: 'POST', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Announcements', 'SecurityAudit'],
+    }),
+
+    updateAnnouncement: builder.mutation({
+      query: ({ announcementId, ...body }) => ({
+        url: `/platform/announcements/${announcementId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['Announcements', 'SecurityAudit'],
+    }),
+
+    getPlatformStaff: builder.query({
+      query: () => '/platform/staff',
+      transformResponse: (res) => (Array.isArray(res?.data) ? res.data : []),
+      providesTags: ['PlatformStaff'],
+    }),
+
+    createPlatformStaff: builder.mutation({
+      query: (body) => ({ url: '/platform/staff', method: 'POST', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['PlatformStaff', 'PlatformAdmins', 'SecurityAudit'],
+    }),
+
+    updatePlatformStaff: builder.mutation({
+      query: ({ adminId, ...body }) => ({
+        url: `/platform/staff/${adminId}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['PlatformStaff', 'PlatformAdmins', 'SecurityAudit'],
+    }),
+
+    resetPlatformStaff2fa: builder.mutation({
+      query: ({ adminId, ...body }) => ({
+        url: `/platform/staff/${adminId}/reset-2fa`,
+        method: 'POST',
+        body,
+      }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['PlatformStaff', 'SecurityAudit'],
+    }),
+
+    getSecurityOverview: builder.query({
+      query: ({ schoolId = '', action = '', limit = 50 } = {}) => {
+        const params = new URLSearchParams();
+        if (schoolId) params.set('schoolId', String(schoolId));
+        if (action) params.set('action', String(action));
+        params.set('limit', String(limit));
+        return `/platform/security/overview?${params.toString()}`;
+      },
+      transformResponse: (res) => res?.data,
+      providesTags: ['SecurityAudit'],
+    }),
+
+    getPlatformSettings: builder.query({
+      query: () => '/platform/settings',
+      transformResponse: (res) => res?.data,
+      providesTags: ['PlatformSettings'],
+    }),
+
+    updatePlatformSettings: builder.mutation({
+      query: (body) => ({ url: '/platform/settings', method: 'PUT', body }),
+      transformResponse: (res) => res?.data,
+      invalidatesTags: ['PlatformSettings', 'SecurityAudit'],
+    }),
   }),
 });
 
@@ -620,6 +737,20 @@ export const {
   useGetSchoolLicenseHistoryQuery,
   useGetRenewalRemindersQuery,
   useDispatchRenewalRemindersMutation,
+  useLazyGetPurchaseInvoiceQuery,
+  useIssuePurchaseRefundMutation,
+  useGetTicketMessagesQuery,
+  useAddTicketMessageMutation,
+  useGetAnnouncementsQuery,
+  useCreateAnnouncementMutation,
+  useUpdateAnnouncementMutation,
+  useGetPlatformStaffQuery,
+  useCreatePlatformStaffMutation,
+  useUpdatePlatformStaffMutation,
+  useResetPlatformStaff2faMutation,
+  useGetSecurityOverviewQuery,
+  useGetPlatformSettingsQuery,
+  useUpdatePlatformSettingsMutation,
 } = platformApi;
 
 export async function uploadPrivateDocumentWithAuth({

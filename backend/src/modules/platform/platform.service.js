@@ -87,6 +87,7 @@ import {
   updateSubscriptionPlanTx,
   upsertModuleRegistryEntryTx,
 } from './platform.licensing.repository.js';
+import { getPermissionsForPlatformRole } from '../../middlewares/platformAuth.middleware.js';
 import {
   findSchoolAdminGovernanceOverview,
   issueSchoolAdminInviteTx,
@@ -94,6 +95,22 @@ import {
   revokeSchoolAdminInviteTx,
   transferPrimaryAdminTx,
 } from './platform.invitations.repository.js';
+import {
+  addSupportTicketMessageTx,
+  createPlatformAnnouncementTx,
+  createPlatformStaffTx,
+  getBillingInvoiceDetails,
+  getPlatformSettings,
+  getSecurityAuditOverview,
+  issueBillingRefundTx,
+  listPlatformAnnouncements,
+  listPlatformStaff,
+  listSupportTicketMessages,
+  resetPlatformStaff2faTx,
+  updatePlatformAnnouncementTx,
+  updatePlatformSettingsTx,
+  updatePlatformStaffTx,
+} from './platform.system.repository.js';
 
 const PLATFORM_REFRESH_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -164,6 +181,20 @@ const defaultDeps = {
   revokeSchoolAdminInviteTx,
   transferPrimaryAdminTx,
   recoverSchoolAdmin2faTx,
+  listPlatformStaff,
+  createPlatformStaffTx,
+  updatePlatformStaffTx,
+  resetPlatformStaff2faTx,
+  getBillingInvoiceDetails,
+  issueBillingRefundTx,
+  listSupportTicketMessages,
+  addSupportTicketMessageTx,
+  listPlatformAnnouncements,
+  createPlatformAnnouncementTx,
+  updatePlatformAnnouncementTx,
+  getSecurityAuditOverview,
+  getPlatformSettings,
+  updatePlatformSettingsTx,
   invalidateCache,
   loginLockout,
 };
@@ -230,6 +261,8 @@ export const loginPlatformAdminWithPassword = async (
         id: admin.id,
         name: admin.name,
         email: admin.email,
+        role: admin.role || 'owner',
+        permissions: getPermissionsForPlatformRole(admin.role || 'owner'),
       },
       accessToken,
       refreshToken,
@@ -283,6 +316,8 @@ export const verifyPlatformAdmin2fa = async (
       id: admin.id,
       name: admin.name,
       email: admin.email,
+      role: admin.role || 'owner',
+      permissions: getPermissionsForPlatformRole(admin.role || 'owner'),
     },
     accessToken,
     refreshToken,
@@ -809,3 +844,85 @@ export const transferPrimaryAdmin = async (params, deps = defaultDeps) =>
 
 export const recoverSchoolAdmin2fa = async (params, deps = defaultDeps) =>
   deps.recoverSchoolAdmin2faTx(params);
+
+export const listPlatformStaffDirectory = async (deps = defaultDeps) =>
+  deps.listPlatformStaff();
+
+export const createPlatformStaffMember = async (
+  { name, email, password, role, createdByAdminId, ipAddress },
+  deps = defaultDeps
+) => {
+  const passwordHash = await bcrypt.hash(password, 10);
+  return deps.createPlatformStaffTx({
+    name,
+    email: normalizeEmail(email),
+    passwordHash,
+    role,
+    createdByAdminId,
+    ipAddress,
+  });
+};
+
+export const updatePlatformStaffMember = async (params, deps = defaultDeps) =>
+  deps.updatePlatformStaffTx(params);
+
+export const resetPlatformStaff2fa = async (params, deps = defaultDeps) =>
+  deps.resetPlatformStaff2faTx(params);
+
+export const getPurchaseGstInvoice = async (purchaseId, deps = defaultDeps) =>
+  deps.getBillingInvoiceDetails(purchaseId);
+
+export const issuePurchaseRefund = async (params, deps = defaultDeps) =>
+  deps.issueBillingRefundTx(params);
+
+export const listTicketMessagesForPlatform = async (ticketId, deps = defaultDeps) =>
+  deps.listSupportTicketMessages(ticketId, { includeInternal: true });
+
+export const addTicketMessageForPlatform = async (params, deps = defaultDeps) =>
+  deps.addSupportTicketMessageTx({
+    ...params,
+    senderType: 'platform_admin',
+  });
+
+export const listTicketMessagesForSchool = async (
+  { ticketId, schoolId },
+  deps = defaultDeps
+) => {
+  const data = await deps.listSupportTicketMessages(ticketId, { includeInternal: false });
+  if (Number(data.ticket.school_id) !== Number(schoolId)) {
+    throw new ApiError(403, 'Ticket does not belong to this school');
+  }
+  return data;
+};
+
+export const addTicketMessageForSchool = async (params, deps = defaultDeps) =>
+  deps.addSupportTicketMessageTx({
+    ...params,
+    senderType: 'school_user',
+    isInternalNote: false,
+  });
+
+export const listAnnouncementsForPlatform = async (deps = defaultDeps) =>
+  deps.listPlatformAnnouncements();
+
+export const listAnnouncementsForSchool = async (schoolId, deps = defaultDeps) =>
+  deps.listPlatformAnnouncements({ onlyActiveForSchoolId: schoolId });
+
+export const createAnnouncementForPlatform = async (params, deps = defaultDeps) => {
+  if (params.endsAt && params.startsAt && new Date(params.endsAt) <= new Date(params.startsAt)) {
+    throw new ApiError(400, 'Announcement endsAt must be after startsAt');
+  }
+  return deps.createPlatformAnnouncementTx(params);
+};
+
+export const updateAnnouncementForPlatform = async (params, deps = defaultDeps) =>
+  deps.updatePlatformAnnouncementTx(params);
+
+export const getPlatformSecurityOverview = async (filters, deps = defaultDeps) =>
+  deps.getSecurityAuditOverview(filters);
+
+export const getSystemSettings = async (deps = defaultDeps) =>
+  deps.getPlatformSettings();
+
+export const saveSystemSettings = async (params, deps = defaultDeps) =>
+  deps.updatePlatformSettingsTx(params);

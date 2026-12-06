@@ -16,7 +16,11 @@ process.env.PLATFORM_JWT_REFRESH_SECRET =
 import app from '../src/app.js';
 import { pool } from '../src/config/db.js';
 import { errorHandler } from '../src/middlewares/errorHandler.js';
-import { createAuthenticatePlatformAdmin } from '../src/middlewares/platformAuth.middleware.js';
+import {
+  createAuthenticatePlatformAdmin,
+  hasPlatformPermission,
+  requirePlatformPermission,
+} from '../src/middlewares/platformAuth.middleware.js';
 import {
   computeEffectiveModules,
   createRequireActiveLicense,
@@ -25,20 +29,26 @@ import {
   evaluateSeatLimit,
 } from '../src/middlewares/license.middleware.js';
 import {
+  addTicketMessageForPlatform,
   assignSchoolAccountManager,
+  createAnnouncementForPlatform,
+  createPlatformStaffMember,
   createSupportTicket,
   exportSchoolDataForPlatform,
   getPlatformAnalyticsOverview,
   getSchoolAuditAndActivityLogs,
   getSchoolFullDetails,
   getSupportSchoolView,
+  issuePurchaseRefund,
   listPlatformNotifications,
   loginPlatformAdminWithPassword,
   modifySupportTicket,
   provisionSchoolFromInquiry,
   recordSchoolPurchase,
+  saveSystemSettings,
   searchPlatform,
   submitSchoolInquiry,
+  updatePlatformStaffMember,
   updateSchoolProfileForPlatform,
   verifyPlatformAdmin2fa,
 } from '../src/modules/platform/platform.service.js';
@@ -53,6 +63,7 @@ import {
   generateCryptographicInviteToken,
   hashSha256Token,
 } from '../src/modules/platform/platform.invitations.repository.js';
+import { computeGstBreakdown } from '../src/modules/platform/platform.system.repository.js';
 import {
   acceptAdminInvite,
   confirmSelfPasswordReset,
@@ -63,15 +74,20 @@ import {
 } from '../src/modules/auth/auth.service.js';
 import {
   completeApplicationSchema,
+  createAnnouncementSchema,
   createApplicationSchema,
   createPlanSchema,
   createPlatformSchoolSchema,
+  createPlatformStaffSchema,
   createSchoolAdminSchema,
   globalSearchQuerySchema,
+  issueRefundSchema,
   licenseLifecycleSchema,
   provisionInquirySchema,
   registerPrivateDocumentSchema,
+  ticketMessageSchema,
   updatePlatformSchoolSchema,
+  updatePlatformSettingsSchema,
 } from '../src/modules/platform/platform.schema.js';
 import {
   assertAllowedPrivateDocument,
@@ -1018,6 +1034,77 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
            VALUES ($1, '2fa_recovery_approved', $2, $3, 'video_kyc_callback', 2, 'Rolled-back 034 verification')`,
           [schoolId, paId, invitedAdminId]
         );
+
+        // Phase 5 live constraint verification on 035 inside same rolled-back transaction
+        const sql035 = fs.readFileSync(
+          new URL('../src/sql/035_platform_rbac_gst_tickets_settings.sql', import.meta.url),
+          'utf8'
+        );
+        await client.query(sql035);
+
+        await client.query(
+          `INSERT INTO platform_admins (name, email, password_hash, role, created_by)
+           VALUES ('Billing Ops', 'billing-ops@tmp.example', 'hash', 'billing_manager', $1)`,
+          [paId]
+        );
+
+        await client.query('SAVEPOINT sp_invalid_staff_role');
+        await assert.rejects(() =>
+          client.query(
+            `INSERT INTO platform_admins (name, email, password_hash, role)
+             VALUES ('Bad Role', 'bad-role@tmp.example', 'hash', 'unknown_role')`
+          )
+        );
+        await client.query('ROLLBACK TO SAVEPOINT sp_invalid_staff_role');
+
+        const billRes = await client.query(
+          `INSERT INTO school_billing_history (
+             school_id, invoice_number, amount_paise, payment_mode, payment_status,
+             taxable_amount_paise, gst_rate_bps, cgst_paise, sgst_paise, igst_paise, recorded_by
+           )
+           VALUES ($1, 'INV-TMP-035', 11800, 'upi', 'paid', 10000, 1800, 900, 900, 0, $2)
+           RETURNING id`,
+          [schoolId, paId]
+        );
+        const billId = billRes.rows[0].id;
+
+        await client.query('SAVEPOINT sp_over_refund');
+        await assert.rejects(() =>
+          client.query(
+            `UPDATE school_billing_history SET refund_amount_paise = 20000 WHERE id = $1`,
+            [billId]
+          )
+        );
+        await client.query('ROLLBACK TO SAVEPOINT sp_over_refund');
+
+        const tkRes = await client.query(
+          `INSERT INTO support_tickets (
+             ticket_code, school_id, raised_by_name, category, priority, subject, description
+           )
+           VALUES ('TKT-035-TMP', $1, 'Principal', 'billing', 'high', 'GST invoice query', 'Need IGST breakdown')
+           RETURNING id`,
+          [schoolId]
+        );
+        await client.query(
+          `INSERT INTO support_ticket_messages (
+             ticket_id, sender_type, sender_platform_admin_id, sender_name, message, is_internal_note
+           )
+           VALUES ($1, 'platform_admin', $2, 'Live Owner', 'Investigating invoice', TRUE)`,
+          [tkRes.rows[0].id, paId]
+        );
+
+        await client.query(
+          `INSERT INTO platform_announcements (
+             title, body, severity, target_scope, target_school_ids, created_by
+           )
+           VALUES ('Scheduled Upgrade', 'DB maintenance Sunday 2 AM IST', 'maintenance', 'specific_schools', $1::int[], $2)`,
+          [[schoolId], paId]
+        );
+
+        await client.query(
+          `UPDATE platform_settings SET platform_state = 'Maharashtra', otp_expiry_minutes = 12, updated_by = $1 WHERE id = 1`,
+          [paId]
+        );
       } finally {
         await client.query('ROLLBACK');
         client.release();
@@ -1447,5 +1534,152 @@ describe('R1 Platform Layer, Audience Isolation, 2FA, Licenses & Audited Support
       body: JSON.stringify({ toUserId: 2, reason: 'Unauthorized attempt' }),
     });
     assert.equal(schoolOnTransfer.status, 401);
+  });
+
+  it('enforces Phase 5 Platform Staff RBAC, GST invoice calculations, refunds, ticket threads, announcements & settings', async () => {
+    // 1. Platform Staff RBAC permission matrix & middleware checks
+    const owner = { id: 1, role: 'owner', is_active: true };
+    const supportMgr = { id: 2, role: 'support_manager', is_active: true };
+    const billingMgr = { id: 3, role: 'billing_manager', is_active: true };
+    const verifMgr = { id: 4, role: 'verification_manager', is_active: true };
+
+    assert.equal(hasPlatformPermission(owner, 'staff:write'), true);
+    assert.equal(hasPlatformPermission(supportMgr, 'support:write'), true);
+    assert.equal(hasPlatformPermission(supportMgr, 'announcements:write'), true);
+    assert.equal(hasPlatformPermission(supportMgr, 'billing:write'), false);
+    assert.equal(hasPlatformPermission(billingMgr, 'billing:write'), true);
+    assert.equal(hasPlatformPermission(billingMgr, 'staff:write'), false);
+    assert.equal(hasPlatformPermission(verifMgr, 'verification:write'), true);
+    assert.equal(hasPlatformPermission(verifMgr, 'settings:write'), false);
+
+    const guardStaffWrite = requirePlatformPermission('staff:write');
+    let passed = false;
+    guardStaffWrite({ platformAdmin: owner }, {}, () => {
+      passed = true;
+    });
+    assert.equal(passed, true);
+    assert.throws(
+      () => guardStaffWrite({ platformAdmin: billingMgr }, {}, () => {}),
+      { statusCode: 403 }
+    );
+
+    // 2. GST intra-state CGST+SGST vs inter-state IGST calculation
+    const intra = computeGstBreakdown({
+      amountPaise: 118000,
+      gstRateBps: 1800,
+      schoolState: 'Bihar',
+      platformState: 'bihar',
+    });
+    assert.equal(intra.taxableAmountPaise, 100000);
+    assert.equal(intra.cgstPaise, 9000);
+    assert.equal(intra.sgstPaise, 9000);
+    assert.equal(intra.igstPaise, 0);
+
+    const inter = computeGstBreakdown({
+      amountPaise: 118000,
+      gstRateBps: 1800,
+      schoolState: 'Maharashtra',
+      platformState: 'Bihar',
+    });
+    assert.equal(inter.taxableAmountPaise, 100000);
+    assert.equal(inter.cgstPaise, 0);
+    assert.equal(inter.sgstPaise, 0);
+    assert.equal(inter.igstPaise, 18000);
+
+    // 3. Zod schemas + service delegations for Phase 5 actions
+    const staffPayload = createPlatformStaffSchema.parse({
+      name: 'Compliance Reviewer',
+      email: 'verify@schoolhub.example',
+      password: 'StaffPassword@2026',
+      role: 'verification_manager',
+    });
+    assert.equal(staffPayload.role, 'verification_manager');
+
+    await createPlatformStaffMember(
+      {
+        ...staffPayload,
+        createdByAdminId: 1,
+        ipAddress: '127.0.0.1',
+      },
+      {
+        createPlatformStaffTx: async ({ email, role, passwordHash }) => {
+          assert.equal(email, 'verify@schoolhub.example');
+          assert.equal(role, 'verification_manager');
+          assert.ok(passwordHash.startsWith('$2'));
+          return { id: 9, email, role };
+        },
+      }
+    );
+
+    const upd = await updatePlatformStaffMember(
+      { targetAdminId: 9, actorAdminId: 1, role: 'super_admin', reason: 'Promoted reviewer' },
+      { updatePlatformStaffTx: async (args) => ({ id: args.targetAdminId, role: args.role }) }
+    );
+    assert.equal(upd.role, 'super_admin');
+
+    const refundInput = issueRefundSchema.parse({
+      refundAmountPaise: 50000,
+      refundReference: 'UTR-REF-99',
+      reason: 'Duplicate annual charge',
+    });
+    const refundRes = await issuePurchaseRefund(
+      { purchaseId: 5, ...refundInput, actorAdminId: 1 },
+      { issueBillingRefundTx: async (args) => ({ id: args.purchaseId, payment_status: 'refunded' }) }
+    );
+    assert.equal(refundRes.payment_status, 'refunded');
+
+    const msgInput = ticketMessageSchema.parse({
+      message: 'We have deployed a patch for fee receipt PDF.',
+      isInternalNote: false,
+    });
+    const msgRes = await addTicketMessageForPlatform(
+      { ticketId: 12, senderPlatformAdminId: 2, senderName: 'Support Lead', ...msgInput },
+      { addSupportTicketMessageTx: async (args) => ({ id: 44, ...args }) }
+    );
+    assert.equal(msgRes.senderType, 'platform_admin');
+
+    const annInput = createAnnouncementSchema.parse({
+      title: 'v2.4 Maintenance Window',
+      body: 'Scheduled backup maintenance from 01:00 to 01:30 IST.',
+      severity: 'maintenance',
+      targetScope: 'active_schools',
+    });
+    const annRes = await createAnnouncementForPlatform(
+      { ...annInput, actorAdminId: 1 },
+      { createPlatformAnnouncementTx: async (args) => ({ id: 3, ...args }) }
+    );
+    assert.equal(annRes.severity, 'maintenance');
+
+    const cfgInput = updatePlatformSettingsSchema.parse({
+      platformState: 'Karnataka',
+      otpExpiryMinutes: 8,
+      maintenanceMode: false,
+      releaseFlags: { parent_chat_v2: true },
+      reason: 'Update GST state & OTP expiry',
+    });
+    const cfgRes = await saveSystemSettings(
+      { ...cfgInput, actorAdminId: 1 },
+      { updatePlatformSettingsTx: async (args) => ({ id: 1, ...args }) }
+    );
+    assert.equal(cfgRes.platformState, 'Karnataka');
+
+    // 4. Platform Phase 5 endpoints reject unauthenticated & school user tokens (401)
+    const schoolTok = signAccessToken({ userId: 1, clientType: 'web' });
+    const protectedPaths = [
+      '/api/v1/platform/staff',
+      '/api/v1/platform/security/overview',
+      '/api/v1/platform/settings',
+      '/api/v1/platform/announcements',
+      '/api/v1/platform/purchases/1/invoice',
+      '/api/v1/platform/tickets/1/messages',
+    ];
+    for (const p of protectedPaths) {
+      const r1 = await fetch(`${baseUrl}${p}`);
+      assert.equal(r1.status, 401);
+      const r2 = await fetch(`${baseUrl}${p}`, {
+        headers: { Authorization: `Bearer ${schoolTok}` },
+      });
+      assert.equal(r2.status, 401);
+    }
   });
 });

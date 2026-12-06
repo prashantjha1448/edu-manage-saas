@@ -2,6 +2,95 @@ import { ApiError } from '../utils/ApiError.js';
 import { verifyPlatformAccessToken } from '../utils/jwt.js';
 import { findPlatformAdminById } from '../modules/platform/platform.repository.js';
 
+export const PLATFORM_ROLES = [
+  'owner',
+  'super_admin',
+  'verification_manager',
+  'billing_manager',
+  'support_manager',
+  'technical_admin',
+];
+
+export const PLATFORM_ROLE_PERMISSIONS = {
+  owner: ['*'],
+  super_admin: [
+    'schools:read',
+    'schools:write',
+    'verification:write',
+    'documents:read',
+    'documents:write',
+    'billing:read',
+    'billing:write',
+    'licenses:write',
+    'modules:read',
+    'modules:write',
+    'support:read',
+    'support:write',
+    'announcements:write',
+    'security:read',
+    'staff:read',
+    'settings:read',
+  ],
+  verification_manager: [
+    'schools:read',
+    'verification:write',
+    'documents:read',
+    'documents:write',
+    'security:read',
+  ],
+  billing_manager: [
+    'schools:read',
+    'billing:read',
+    'billing:write',
+    'licenses:write',
+    'documents:read',
+    'security:read',
+  ],
+  support_manager: [
+    'schools:read',
+    'support:read',
+    'support:write',
+    'announcements:write',
+    'security:read',
+  ],
+  technical_admin: [
+    'schools:read',
+    'modules:read',
+    'modules:write',
+    'support:read',
+    'settings:read',
+    'settings:write',
+    'security:read',
+  ],
+};
+
+export const getPermissionsForPlatformRole = (role = 'owner') =>
+  PLATFORM_ROLE_PERMISSIONS[role] || [];
+
+export const hasPlatformPermission = (admin, permission) => {
+  if (!admin || !admin.is_active) return false;
+  const role = admin.role || 'owner';
+  const perms = getPermissionsForPlatformRole(role);
+  return perms.includes('*') || perms.includes(permission);
+};
+
+export const requirePlatformPermission = (...requiredPermissions) => {
+  return (req, _res, next) => {
+    const admin = req.platformAdmin;
+    if (!admin) {
+      throw new ApiError(401, 'Platform authentication required');
+    }
+    const allowed = requiredPermissions.every((perm) => hasPlatformPermission(admin, perm));
+    if (!allowed) {
+      throw new ApiError(
+        403,
+        `Platform role "${admin.role || 'owner'}" lacks required permission: ${requiredPermissions.join(', ')}`
+      );
+    }
+    next();
+  };
+};
+
 export const createAuthenticatePlatformAdmin = (
   deps = { findPlatformAdminById, verifyPlatformAccessToken }
 ) => {
@@ -24,7 +113,12 @@ export const createAuthenticatePlatformAdmin = (
       throw new ApiError(401, 'Platform admin account not found or inactive');
     }
 
-    req.platformAdmin = admin;
+    const role = admin.role || 'owner';
+    req.platformAdmin = {
+      ...admin,
+      role,
+      permissions: getPermissionsForPlatformRole(role),
+    };
     next();
   };
 };

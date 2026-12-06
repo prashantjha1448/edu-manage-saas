@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { Activity, Plus, RefreshCw, Ticket } from 'lucide-react';
+import { Activity, MessageSquare, Plus, RefreshCw, Send, Ticket } from 'lucide-react';
 import { selectPlatformAuth } from '../store/authSlice.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import PaginationControls from './PaginationControls.jsx';
 import {
   formatApiError,
+  useAddTicketMessageMutation,
   useCreateTicketMutation,
   useGetPlatformErrorsQuery,
+  useGetTicketMessagesQuery,
   useGetTicketsQuery,
   useUpdateTicketMutation,
 } from '../store/platformApi.js';
@@ -22,6 +24,9 @@ export default function TicketsCrashesPanel({ schools, view = 'all' }) {
   const [ticketSchoolFilter, setTicketSchoolFilter] = useState(selectedSchoolId || '');
   const [ticketPage, setTicketPage] = useState(1);
   const [ticketConfirm, setTicketConfirm] = useState(null);
+  const [activeThreadTicket, setActiveThreadTicket] = useState(null);
+  const [replyText, setReplyText] = useState('');
+  const [replyInternal, setReplyInternal] = useState(false);
   const [showNewTicket, setShowNewTicket] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -57,6 +62,33 @@ export default function TicketsCrashesPanel({ schools, view = 'all' }) {
 
   const [createTicket, { isLoading: creating }] = useCreateTicketMutation();
   const [updateTicket, { isLoading: updating }] = useUpdateTicketMutation();
+  const {
+    data: threadData,
+    isFetching: loadingThread,
+  } = useGetTicketMessagesQuery(activeThreadTicket?.id, {
+    skip: !activeThreadTicket?.id,
+  });
+  const [addTicketMessage, { isLoading: sendingReply }] = useAddTicketMessageMutation();
+
+  async function handleSendReply(event) {
+    event.preventDefault();
+    if (!activeThreadTicket || !replyText.trim()) return;
+    setBanner(null);
+    try {
+      await addTicketMessage({
+        ticketId: activeThreadTicket.id,
+        message: replyText.trim(),
+        isInternalNote: replyInternal,
+      }).unwrap();
+      setReplyText('');
+      setBanner({
+        type: 'ok',
+        text: replyInternal ? 'Internal staff note added to ticket.' : 'Reply sent to school portal.',
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
 
   const {
     data: rawErrors = [],
@@ -305,6 +337,16 @@ export default function TicketsCrashesPanel({ schools, view = 'all' }) {
                     <td><span className={`sa-badge ${statusTone(t.status)}`}>{t.status}</span></td>
                     <td>
                       <div className="sa-actions">
+                        <button
+                          type="button"
+                          className="sa-btn"
+                          onClick={() =>
+                            setActiveThreadTicket((prev) => (prev?.id === t.id ? null : t))
+                          }
+                        >
+                          <MessageSquare size={13} aria-hidden="true" />
+                          Thread
+                        </button>
                         {t.status === 'open' && (
                           <button type="button" className="sa-btn" disabled={updating} onClick={() => handleTicketAction(t, 'in_progress')}>
                             Start Work
@@ -334,6 +376,95 @@ export default function TicketsCrashesPanel({ schools, view = 'all' }) {
           pageSize={PAGE_SIZE}
           onPageChange={setTicketPage}
         />
+
+        {activeThreadTicket && (
+          <div className="sa-subcard" style={{ marginTop: 14 }}>
+            <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+              <div>
+                <strong>
+                  Ticket Conversation — {activeThreadTicket.ticket_code}: {activeThreadTicket.subject}
+                </strong>
+                <div className="sa-muted" style={{ fontSize: 12 }}>
+                  First response:{' '}
+                  {activeThreadTicket.first_response_at
+                    ? formatDateTime(activeThreadTicket.first_response_at)
+                    : 'Awaiting first public reply'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="sa-btn"
+                onClick={() => setActiveThreadTicket(null)}
+              >
+                Close Thread
+              </button>
+            </div>
+
+            <div className="sa-stack" style={{ marginBottom: 12 }}>
+              <div className="sa-subcard" style={{ padding: 10 }}>
+                <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                  Original Report · {activeThreadTicket.raised_by_name} ·{' '}
+                  {formatDateTime(activeThreadTicket.created_at)}
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: 13 }}>{activeThreadTicket.description}</p>
+              </div>
+              {loadingThread && <div className="sa-muted">Loading conversation…</div>}
+              {(threadData?.messages || []).map((msg) => (
+                <div
+                  key={msg.id}
+                  className="sa-subcard"
+                  style={{
+                    padding: 10,
+                    borderLeft: msg.is_internal_note
+                      ? '3px solid var(--amber, #d97706)'
+                      : '3px solid var(--blue)',
+                  }}
+                >
+                  <div className="sa-actions" style={{ justifyContent: 'space-between', fontSize: 11.5 }}>
+                    <span>
+                      <strong>{msg.sender_name}</strong> ({msg.sender_type})
+                      {msg.is_internal_note && (
+                        <span className="sa-badge warn" style={{ marginLeft: 6 }}>
+                          Internal Staff Note
+                        </span>
+                      )}
+                    </span>
+                    <span className="sa-muted">{formatDateTime(msg.created_at)}</span>
+                  </div>
+                  <p style={{ margin: '4px 0 0', fontSize: 13 }}>{msg.message}</p>
+                </div>
+              ))}
+            </div>
+
+            <form className="sa-form" onSubmit={handleSendReply}>
+              <div className="sa-field">
+                <label htmlFor="tk-reply-msg">Reply / Update</label>
+                <textarea
+                  id="tk-reply-msg"
+                  rows={2}
+                  required
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="Write a clear response for the school admin or an internal investigation note…"
+                />
+              </div>
+              <div className="sa-actions" style={{ justifyContent: 'space-between' }}>
+                <label className="sa-check">
+                  <input
+                    type="checkbox"
+                    checked={replyInternal}
+                    onChange={(e) => setReplyInternal(e.target.checked)}
+                  />
+                  <span>Internal Staff Note (hidden from school admins)</span>
+                </label>
+                <button type="submit" className="sa-btn primary" disabled={sendingReply}>
+                  <Send size={14} aria-hidden="true" />
+                  {sendingReply ? 'Sending…' : replyInternal ? 'Save Internal Note' : 'Send Public Reply'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
         </div>
       )}
 

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { CreditCard, Plus, RefreshCw } from 'lucide-react';
+import { CreditCard, FileText, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import { selectPlatformAuth } from '../store/authSlice.js';
+import ConfirmDialog from './ConfirmDialog.jsx';
 import PaginationControls from './PaginationControls.jsx';
 import PlansModulesPanel from './PlansModulesPanel.jsx';
 import {
   formatApiError,
   useGetPurchasesQuery,
+  useIssuePurchaseRefundMutation,
+  useLazyGetPurchaseInvoiceQuery,
   useRecordPurchaseMutation,
 } from '../store/platformApi.js';
 import {
@@ -51,6 +54,56 @@ export default function PurchasesPanel({ schools, plans }) {
     paymentMode: modeFilter,
   });
   const [recordPurchase, { isLoading: saving }] = useRecordPurchaseMutation();
+  const [triggerInvoice, { isFetching: loadingInvoice }] = useLazyGetPurchaseInvoiceQuery();
+  const [issueRefund, { isLoading: refunding }] = useIssuePurchaseRefundMutation();
+  const [invoicePreview, setInvoicePreview] = useState(null);
+  const [refundTarget, setRefundTarget] = useState(null);
+  const [refundConfirmOpen, setRefundConfirmOpen] = useState(false);
+  const [refundForm, setRefundForm] = useState({ amountRupees: '', reference: '' });
+
+  async function handleOpenInvoice(purchaseId) {
+    setBanner(null);
+    try {
+      const inv = await triggerInvoice(purchaseId).unwrap();
+      setInvoicePreview(inv);
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
+
+  function startRefund(purchase) {
+    const remainingPaise =
+      Number(purchase.amount_paise || 0) - Number(purchase.refund_amount_paise || 0);
+    setRefundTarget(purchase);
+    setRefundConfirmOpen(false);
+    setRefundForm({
+      amountRupees: (remainingPaise / 100).toFixed(2),
+      reference: `REF-${purchase.invoice_number}`,
+    });
+  }
+
+  async function confirmRefund(reason) {
+    if (!refundTarget) return;
+    const target = refundTarget;
+    setRefundConfirmOpen(false);
+    setRefundTarget(null);
+    setBanner(null);
+    try {
+      const refundAmountPaise = Math.round(Number(refundForm.amountRupees) * 100);
+      await issueRefund({
+        purchaseId: target.id,
+        refundAmountPaise,
+        refundReference: refundForm.reference.trim(),
+        reason,
+      }).unwrap();
+      setBanner({
+        type: 'ok',
+        text: `Refund recorded for invoice ${target.invoice_number} and audited.`,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: formatApiError(err) });
+    }
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -246,6 +299,66 @@ export default function PurchasesPanel({ schools, plans }) {
           </form>
         )}
 
+        {invoicePreview && (
+          <div className="sa-subcard" style={{ marginBottom: 16 }}>
+            <div className="sa-actions" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+              <strong>
+                Tax Invoice (SAC {invoicePreview.sac_code || '998314'}) — {invoicePreview.invoice_number}
+              </strong>
+              <div className="sa-actions">
+                <button
+                  type="button"
+                  className="sa-btn"
+                  onClick={() => {
+                    const blob = new Blob([JSON.stringify(invoicePreview, null, 2)], {
+                      type: 'application/json',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${invoicePreview.invoice_number}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Download JSON
+                </button>
+                <button type="button" className="sa-btn" onClick={() => setInvoicePreview(null)}>
+                  Close Invoice
+                </button>
+              </div>
+            </div>
+            <div className="sa-form-row" style={{ fontSize: 13 }}>
+              <div>
+                <div><strong>Seller:</strong> {invoicePreview.platform_legal_name}</div>
+                <div className="sa-muted">
+                  State: {invoicePreview.platform_state} · GSTIN: {invoicePreview.platform_gstin || 'Unregistered / Pending'}
+                </div>
+              </div>
+              <div>
+                <div><strong>Bill To:</strong> {invoicePreview.school_name} ({invoicePreview.school_code})</div>
+                <div className="sa-muted">
+                  State: {invoicePreview.school_state || '—'} · School GSTIN: {invoicePreview.school_gstin || 'N/A'}
+                </div>
+              </div>
+              <div>
+                <div><strong>Taxable Value:</strong> {formatInr(invoicePreview.taxable_amount_paise)}</div>
+                <div className="sa-muted">
+                  {Number(invoicePreview.igst_paise || 0) > 0
+                    ? `IGST (${(invoicePreview.gst_rate_bps || 1800) / 100}%): ${formatInr(invoicePreview.igst_paise)}`
+                    : `CGST: ${formatInr(invoicePreview.cgst_paise)} · SGST: ${formatInr(invoicePreview.sgst_paise)}`}
+                </div>
+                <div><strong>Total:</strong> {formatInr(invoicePreview.amount_paise)}</div>
+              </div>
+            </div>
+            {Number(invoicePreview.refund_amount_paise || 0) > 0 && (
+              <div className="sa-banner warn" style={{ marginTop: 8 }}>
+                Refunded {formatInr(invoicePreview.refund_amount_paise)} (Ref: {invoicePreview.refund_reference}) — {invoicePreview.refund_reason}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="sa-table-wrap">
           <table className="sa-table">
             <thead>
@@ -253,38 +366,84 @@ export default function PurchasesPanel({ schools, plans }) {
                 <th>Invoice</th>
                 <th>School</th>
                 <th>Plan</th>
-                <th>Amount</th>
+                <th>Amount &amp; GST</th>
                 <th>Mode</th>
-                <th>Reference</th>
-                <th>Paid At</th>
-                <th>Next Due</th>
+                <th>Paid / Next Due</th>
                 <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {pagedPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="sa-muted">
+                  <td colSpan={8} className="sa-muted">
                     {isFetching ? 'Loading purchases…' : 'No purchase history recorded yet.'}
                   </td>
                 </tr>
               ) : (
-                pagedPurchases.map((p) => (
-                  <tr key={p.id}>
-                    <td className="sa-mono">{p.invoice_number}</td>
-                    <td>
-                      <strong>{p.school_name}</strong>
-                      <div className="sa-muted">{p.school_code}</div>
-                    </td>
-                    <td>{p.plan_name || p.plan_code || '—'}</td>
-                    <td><strong>{formatInr(p.amount_paise)}</strong></td>
-                    <td><span className="sa-badge">{paymentModeLabel(p.payment_mode)}</span></td>
-                    <td className="sa-mono">{p.payment_reference || '—'}</td>
-                    <td>{formatDateTime(p.paid_at)}</td>
-                    <td>{formatDateTime(p.next_due_at || p.current_next_due_at)}</td>
-                    <td><span className={`sa-badge ${statusTone(p.payment_status)}`}>{p.payment_status}</span></td>
-                  </tr>
-                ))
+                pagedPurchases.map((p) => {
+                  const canRefund =
+                    p.payment_status !== 'failed' &&
+                    Number(p.amount_paise || 0) > Number(p.refund_amount_paise || 0);
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <div className="sa-mono">{p.invoice_number}</div>
+                        <div className="sa-muted">{p.payment_reference || '—'}</div>
+                      </td>
+                      <td>
+                        <strong>{p.school_name}</strong>
+                        <div className="sa-muted">{p.school_code}</div>
+                      </td>
+                      <td>{p.plan_name || p.plan_code || '—'}</td>
+                      <td>
+                        <strong>{formatInr(p.amount_paise)}</strong>
+                        <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                          {Number(p.igst_paise || 0) > 0
+                            ? `IGST: ${formatInr(p.igst_paise)}`
+                            : Number(p.cgst_paise || 0) > 0
+                              ? `CGST+SGST: ${formatInr(Number(p.cgst_paise) + Number(p.sgst_paise))}`
+                              : '18% GST incl.'}
+                        </div>
+                        {Number(p.refund_amount_paise || 0) > 0 && (
+                          <div className="sa-muted" style={{ fontSize: 11.5 }}>
+                            Refunded: {formatInr(p.refund_amount_paise)}
+                          </div>
+                        )}
+                      </td>
+                      <td><span className="sa-badge">{paymentModeLabel(p.payment_mode)}</span></td>
+                      <td>
+                        <div>{formatDateTime(p.paid_at)}</div>
+                        <div className="sa-muted">Due: {formatDateTime(p.next_due_at || p.current_next_due_at)}</div>
+                      </td>
+                      <td><span className={`sa-badge ${statusTone(p.payment_status)}`}>{p.payment_status}</span></td>
+                      <td>
+                        <div className="sa-actions">
+                          <button
+                            type="button"
+                            className="sa-btn"
+                            disabled={loadingInvoice}
+                            onClick={() => handleOpenInvoice(p.id)}
+                          >
+                            <FileText size={13} aria-hidden="true" />
+                            GST Invoice
+                          </button>
+                          {canRefund && (
+                            <button
+                              type="button"
+                              className="sa-btn danger"
+                              disabled={refunding}
+                              onClick={() => startRefund(p)}
+                            >
+                              <RotateCcw size={13} aria-hidden="true" />
+                              Refund
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -296,6 +455,64 @@ export default function PurchasesPanel({ schools, plans }) {
           onPageChange={setPage}
         />
       </div>
+          {refundTarget && (
+            <div className="sa-card">
+              <strong style={{ display: 'block', marginBottom: 8 }}>
+                Refund Parameters — {refundTarget.invoice_number} ({refundTarget.school_name})
+              </strong>
+              <div className="sa-form-row">
+                <div className="sa-field">
+                  <label htmlFor="ref-amt">Refund Amount (INR)</label>
+                  <input
+                    id="ref-amt"
+                    type="number"
+                    min={1}
+                    step="0.01"
+                    value={refundForm.amountRupees}
+                    onChange={(e) => setRefundForm({ ...refundForm, amountRupees: e.target.value })}
+                  />
+                </div>
+                <div className="sa-field">
+                  <label htmlFor="ref-utr">Refund Reference / UTR</label>
+                  <input
+                    id="ref-utr"
+                    value={refundForm.reference}
+                    onChange={(e) => setRefundForm({ ...refundForm, reference: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="sa-actions" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="sa-btn danger"
+                  disabled={!refundForm.amountRupees || !refundForm.reference.trim()}
+                  onClick={() => setRefundConfirmOpen(true)}
+                >
+                  Continue to Confirm Refund
+                </button>
+                <button type="button" className="sa-btn" onClick={() => setRefundTarget(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          <ConfirmDialog
+            open={Boolean(refundTarget && refundConfirmOpen)}
+            title={refundTarget ? `Issue refund for ${refundTarget.invoice_number}?` : ''}
+            description={
+              refundTarget
+                ? `Amount: INR ${refundForm.amountRupees} · Reference: ${refundForm.reference}`
+                : ''
+            }
+            confirmLabel="Issue Audited Refund"
+            tone="danger"
+            withReason
+            reasonLabel="Mandatory Refund Reason (min 5 chars)"
+            defaultReason="Duplicate payment / subscription adjustment"
+            minReasonLength={5}
+            onConfirm={confirmRefund}
+            onCancel={() => setRefundConfirmOpen(false)}
+          />
         </>
       )}
     </section>

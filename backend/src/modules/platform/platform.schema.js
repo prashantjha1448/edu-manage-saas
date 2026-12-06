@@ -689,3 +689,102 @@ export const licenseLifecycleSchema = z.object({
   paymentStatus: z.enum(['paid', 'pending', 'overdue', 'refunded']).optional(),
   reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
 });
+
+export const purchaseParamSchema = z.object({
+  purchaseId: z.coerce.number().int().positive(),
+});
+
+export const issueRefundSchema = z.object({
+  refundAmountPaise: z.coerce.number().int().positive(),
+  refundReference: z.string().trim().min(2).max(120),
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
+
+export const ticketMessageSchema = z.object({
+  message: z.string().trim().min(2, 'Reply message must be at least 2 characters').max(4000),
+  isInternalNote: z.boolean().default(false),
+});
+
+export const staffParamSchema = z.object({
+  adminId: z.coerce.number().int().positive(),
+});
+
+export const createPlatformStaffSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(150),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72),
+  role: z.enum([
+    'owner',
+    'super_admin',
+    'verification_manager',
+    'billing_manager',
+    'support_manager',
+    'technical_admin',
+  ]),
+});
+
+export const updatePlatformStaffSchema = z.object({
+  role: z
+    .enum([
+      'owner',
+      'super_admin',
+      'verification_manager',
+      'billing_manager',
+      'support_manager',
+      'technical_admin',
+    ])
+    .optional(),
+  isActive: z.boolean().optional(),
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
+
+export const resetStaff2faSchema = z.object({
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
+
+export const announcementParamSchema = z.object({
+  announcementId: z.coerce.number().int().positive(),
+});
+
+export const createAnnouncementSchema = z.object({
+  title: z.string().trim().min(3).max(180),
+  body: z.string().trim().min(5).max(5000),
+  severity: z.enum(['info', 'warning', 'maintenance', 'release']).default('info'),
+  targetScope: z.enum(['all_schools', 'active_schools', 'specific_schools']).default('all_schools'),
+  targetSchoolIds: z.array(z.coerce.number().int().positive()).default([]),
+  startsAt: isoDateTime.optional(),
+  endsAt: isoDateTime.nullable().optional(),
+  isPublished: z.boolean().default(true),
+});
+
+export const updateAnnouncementSchema = z.object({
+  isPublished: z.boolean().optional(),
+  severity: z.enum(['info', 'warning', 'maintenance', 'release']).optional(),
+  endsAt: isoDateTime.nullable().optional(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});
+
+export const securityAuditQuerySchema = z.object({
+  schoolId: z.coerce.number().int().positive().optional(),
+  action: z.string().trim().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const updatePlatformSettingsSchema = z.object({
+  platformLegalName: z.string().trim().min(2).max(180).optional(),
+  platformGstin: optionalNullableString(20),
+  platformState: z.string().trim().min(2).max(80).optional(),
+  supportEmail: z.string().trim().email().max(150).optional(),
+  emailFromName: z.string().trim().min(2).max(120).optional(),
+  emailFromAddress: z.string().trim().email().max(150).optional(),
+  otpExpiryMinutes: z.coerce.number().int().min(2).max(60).optional(),
+  passwordMinLength: z.coerce.number().int().min(8).max(32).optional(),
+  sessionAccessTtlMinutes: z.coerce.number().int().min(5).max(120).optional(),
+  sessionRefreshTtlDays: z.coerce.number().int().min(1).max(90).optional(),
+  auditRetentionDays: z.coerce.number().int().min(30).max(3650).optional(),
+  errorRetentionDays: z.coerce.number().int().min(7).max(365).optional(),
+  maintenanceMode: z.boolean().optional(),
+  maintenanceMessage: optionalNullableString(1000),
+  releaseFlags: z.record(z.boolean()).optional(),
+  reason: z.string().trim().min(3, 'Audit reason must be at least 3 characters').max(500),
+});

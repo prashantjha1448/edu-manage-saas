@@ -17,10 +17,15 @@ import {
 import {
   listTicketsQuerySchema,
   schoolCreateTicketSchema,
+  ticketMessageSchema,
+  ticketParamSchema,
 } from '../platform/platform.schema.js';
 import {
+  addTicketMessageForSchool,
   createSupportTicket,
+  listAnnouncementsForSchool,
   listSupportTickets,
+  listTicketMessagesForSchool,
 } from '../platform/platform.service.js';
 import {
   fetchApplications,
@@ -180,4 +185,28 @@ export const postAdminSupportTicket = async (req, res) => {
     raisedByContact: req.user.email || req.user.phone || null,
   });
   res.status(201).json({ success: true, data });
+};
+
+export const getAdminSupportTicketMessages = async (req, res) => {
+  const { ticketId } = ticketParamSchema.parse(req.params);
+  const data = await listTicketMessagesForSchool({ ticketId, schoolId: req.schoolId });
+  res.status(200).json({ success: true, data });
+};
+
+export const postAdminSupportTicketMessage = async (req, res) => {
+  const { ticketId } = ticketParamSchema.parse(req.params);
+  const { message } = ticketMessageSchema.parse(req.body);
+  const data = await addTicketMessageForSchool({
+    ticketId,
+    schoolId: req.schoolId,
+    senderUserId: req.user.id,
+    senderName: req.user.name,
+    message,
+  });
+  res.status(201).json({ success: true, data });
+};
+
+export const getAdminAnnouncements = async (req, res) => {
+  const data = await listAnnouncementsForSchool(req.schoolId);
+  res.status(200).json({ success: true, data });
 };
