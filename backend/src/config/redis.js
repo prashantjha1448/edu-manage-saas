@@ -21,9 +21,10 @@ export const connectRedis = async () => {
 
   try {
     await redisClient.connect();
-    console.log('Redis connected');
+    await redisClient.ping();
+    console.log('[Redis] connected successfully');
   } catch (err) {
-    console.warn('[Redis] failed to connect at startup (falling back to DB):', err.message);
+    console.warn(`[Redis] connection failed (falling back to DB): ${err.message}`);
   }
 
   return redisClient;

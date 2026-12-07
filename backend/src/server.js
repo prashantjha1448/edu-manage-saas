@@ -4,12 +4,13 @@ import { pool, TestDB } from './config/db.js';
 import { validateEnv } from './config/env.js';
 import { connectMongo, disconnectMongo } from './config/mongo.js';
 import { connectRedis, disconnectRedis } from './config/redis.js';
+import { verifyCloudinaryConnection } from './utils/cloudinary.js';
 
 const PORT = process.env.PORT || 8000;
 
 validateEnv();
 await TestDB();
-await Promise.all([connectMongo(), connectRedis()]);
+await Promise.all([connectMongo(), connectRedis(), verifyCloudinaryConnection()]);
 
 const server = app.listen(PORT, () => {
   console.log(`Server is running on port ${PORT}`);
