@@ -650,3 +650,333 @@ body {
     max-width: calc(100vw - 24px);
   }
 }
+
+/* ── Animated Super Admin Login Experience ── */
+.sa-login-viewport {
+  position: relative;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 520px at 12% 15%, rgba(41, 151, 255, 0.16), transparent 60%),
+    radial-gradient(760px 480px at 88% 82%, rgba(99, 102, 241, 0.16), transparent 60%),
+    var(--bg);
+}
+
+.sa-login-grid-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(128, 138, 160, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(128, 138, 160, 0.08) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, #000 35%, transparent 100%);
+}
+
+.sa-login-orb {
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+  filter: blur(56px);
+  opacity: 0.45;
+  will-change: transform;
+}
+
+.sa-login-orb-a {
+  width: 340px;
+  height: 340px;
+  top: -80px;
+  left: -60px;
+  background: rgba(41, 151, 255, 0.35);
+}
+
+.sa-login-orb-b {
+  width: 300px;
+  height: 300px;
+  bottom: -70px;
+  right: -50px;
+  background: rgba(99, 102, 241, 0.32);
+}
+
+@keyframes saFloatOrb {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -22px, 0) scale(1.06);
+  }
+}
+
+@keyframes saOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes saOrbitReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes saShieldPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes saFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-login-orb-a {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saFloatOrb 11s ease-in-out infinite;
+  }
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-login-orb-b {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saFloatOrb 14s ease-in-out infinite reverse;
+  }
+}
+
+.sa-login-shell {
+  position: relative;
+  z-index: 2;
+  width: min(980px, 100%);
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 28px;
+  align-items: center;
+}
+
+.sa-login-hero {
+  display: grid;
+  gap: 20px;
+  padding: 12px 8px;
+}
+
+.sa-login-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--blue);
+  background: rgba(41, 151, 255, 0.12);
+  border: 1px solid rgba(41, 151, 255, 0.28);
+}
+
+.sa-orbit-stage {
+  position: relative;
+  width: 170px;
+  height: 170px;
+  display: grid;
+  place-items: center;
+  margin: 4px 0;
+}
+
+.sa-orbit-ring {
+  position: absolute;
+  border-radius: 999px;
+  border: 1.5px dashed rgba(41, 151, 255, 0.36);
+}
+
+.sa-orbit-ring-outer {
+  inset: 0;
+}
+
+.sa-orbit-ring-inner {
+  inset: 22px;
+  border-style: solid;
+  border-color: rgba(99, 102, 241, 0.35) transparent rgba(41, 151, 255, 0.45) transparent;
+}
+
+.sa-orbit-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--blue);
+  box-shadow: 0 0 12px var(--blue);
+  top: -4.5px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.sa-orbit-core {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0071e3, #4f46e5);
+  box-shadow: 0 14px 36px rgba(41, 151, 255, 0.35);
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-orbit-ring-outer {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saOrbitSpin 18s linear infinite;
+  }
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-orbit-ring-inner {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saOrbitReverse 11s linear infinite;
+  }
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-orbit-core {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saShieldPulse 3.8s ease-in-out infinite;
+  }
+}
+
+.sa-login-title {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.sa-login-pillars {
+  display: grid;
+  gap: 10px;
+}
+
+.sa-login-pillar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(128, 138, 160, 0.06);
+  font-size: 13.5px;
+}
+
+.sa-login-pillar svg {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.sa-login-card {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  padding: 28px 26px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(16px);
+}
+
+.sa-login-viewport:not(.sa-motion-paused) .sa-login-card,
+.sa-login-viewport:not(.sa-motion-paused) .sa-login-hero {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: saFadeSlideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+.sa-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sa-input-wrap input {
+  width: 100%;
+  padding-right: 44px;
+}
+
+.sa-eye-btn {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--mute);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.sa-eye-btn:hover {
+  color: var(--fg);
+}
+
+.sa-motion-toggle {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 10;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--mute);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sa-motion-toggle:hover {
+  color: var(--fg);
+  border-color: var(--blue);
+}
+
+@media (max-width: 820px) {
+  .sa-login-shell {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .sa-login-hero {
+    text-align: center;
+    justify-items: center;
+  }
+  .sa-login-pillars {
+    width: 100%;
+    text-align: left;
+  }
+  .sa-orbit-stage {
+    width: 126px;
+    height: 126px;
+  }
+  .sa-orbit-core {
+    width: 62px;
+    height: 62px;
+  }
+}
