@@ -71,7 +71,7 @@ export const getAllowedOrigins = (env = process.env) => {
         .join(',');
     const origins = configured
         .split(',')
-        .map((item) => item.trim())
+        .map((item) => item.trim().replace(/\/+$/, ''))
         .filter(Boolean);
 
     if (env.NODE_ENV !== 'production') {
