@@ -75,7 +75,7 @@ async function main() {
   // 6. MongoDB (legacy / audit mirror if configured)
   if (process.env.MONGODB_URI && String(process.env.MONGODB_URI).trim()) {
     try {
-      await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+      await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
       add('MongoDB', 'PASS', 'Connected cleanly');
       await mongoose.disconnect();
     } catch (err) {
