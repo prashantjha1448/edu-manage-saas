@@ -3,7 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111111" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('chh_color_scheme');
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').setAttribute('content', savedTheme);
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#0071e3" />
     <title>SchoolHub — School Portal</title>
     <meta
       name="description"

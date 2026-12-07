@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { TenantProvider, useTenant } from './context/TenantContext.jsx';
+import { ThemeProvider } from './context/ThemeContext.jsx';
+import { ToastProvider } from './context/ToastContext.jsx';
 
 const PortalPage = lazy(() => import('./pages/PortalPage.jsx'));
 const SchoolLandingPage = lazy(() => import('./pages/SchoolLandingPage.jsx'));
@@ -19,9 +21,11 @@ function HomeSwitch() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <TenantProvider>
-        <AuthProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <TenantProvider>
+            <AuthProvider>
           <Suspense
             fallback={
               <main className="container" style={{ paddingBlock: '3rem' }}>
@@ -40,8 +44,10 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
-        </AuthProvider>
-      </TenantProvider>
-    </BrowserRouter>
+            </AuthProvider>
+          </TenantProvider>
+        </BrowserRouter>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }

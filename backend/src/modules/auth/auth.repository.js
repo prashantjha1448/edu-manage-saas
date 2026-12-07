@@ -1,7 +1,7 @@
 import { pool } from '../../config/db.js';
 
 const USER_AUTH_COLUMNS =
-  'id, name, email, phone, password_hash, is_active, totp_secret, totp_enabled, must_setup_2fa, onboarding_status';
+  'id, name, email, phone, password_hash, is_active, account_status, force_logout_after, totp_secret, totp_enabled, must_setup_2fa, onboarding_status';
 
 export const findUserByEmail = async (email, db = pool) => {
   const { rows } = await db.query(
@@ -21,7 +21,7 @@ export const findUserByPhone = async (phone, db = pool) => {
 
 export const findUserById = async (userId, db = pool) => {
   const { rows } = await db.query(
-    'SELECT id, name, email, phone, is_active, totp_secret, totp_enabled, must_setup_2fa, onboarding_status FROM users WHERE id = $1',
+    'SELECT id, name, email, phone, is_active, account_status, force_logout_after, totp_secret, totp_enabled, must_setup_2fa, onboarding_status FROM users WHERE id = $1',
     [userId]
   );
   return rows[0] || null;
@@ -45,11 +45,27 @@ export const saveUserTotpEnrollment = async (
 
 export const findUserSchoolRoles = async (userId, db = pool) => {
   const { rows } = await db.query(
-    `SELECT usr.school_id, s.name AS school_name, s.code AS school_code, usr.role
-     FROM user_school_roles usr
-     JOIN schools s ON s.id = usr.school_id
-     WHERE usr.user_id = $1 AND usr.is_active = TRUE
-     ORDER BY usr.school_id, usr.role`,
+    `SELECT DISTINCT ON (school_id, role)
+            school_id, school_name, school_code, role, role_name, is_custom_role, department_id
+     FROM (
+       SELECT usr.school_id, s.name AS school_name, s.code AS school_code, usr.role,
+              usr.role AS role_name, FALSE AS is_custom_role, NULL::int AS department_id, 1 AS priority
+       FROM user_school_roles usr
+       JOIN schools s ON s.id = usr.school_id
+       WHERE usr.user_id = $1 AND usr.is_active = TRUE
+       UNION ALL
+       SELECT usra.school_id, s.name AS school_name, s.code AS school_code, sr.code AS role,
+              sr.name AS role_name, (NOT sr.is_system) AS is_custom_role,
+              COALESCE(usra.department_id, sr.department_id) AS department_id, 2 AS priority
+       FROM user_school_role_assignments usra
+       JOIN school_roles sr ON sr.id = usra.role_id AND sr.school_id = usra.school_id
+       JOIN schools s ON s.id = usra.school_id
+       WHERE usra.user_id = $1
+         AND usra.is_active = TRUE
+         AND sr.is_active = TRUE
+         AND (usra.principal_verified = TRUE OR sr.code <> 'admin')
+     ) combined
+     ORDER BY school_id, role, priority ASC`,
     [userId]
   );
   return rows;
@@ -57,9 +73,21 @@ export const findUserSchoolRoles = async (userId, db = pool) => {
 
 export const findUserRolesInSchool = async (userId, schoolId, db = pool) => {
   const { rows } = await db.query(
-    `SELECT role
-     FROM user_school_roles
-     WHERE user_id = $1 AND school_id = $2 AND is_active = TRUE`,
+    `SELECT DISTINCT role
+     FROM (
+       SELECT usr.role
+       FROM user_school_roles usr
+       WHERE usr.user_id = $1 AND usr.school_id = $2 AND usr.is_active = TRUE
+       UNION
+       SELECT sr.code AS role
+       FROM user_school_role_assignments usra
+       JOIN school_roles sr ON sr.id = usra.role_id AND sr.school_id = usra.school_id
+       WHERE usra.user_id = $1
+         AND usra.school_id = $2
+         AND usra.is_active = TRUE
+         AND sr.is_active = TRUE
+         AND (usra.principal_verified = TRUE OR sr.code <> 'admin')
+     ) roles`,
     [userId, schoolId]
   );
   return rows.map((r) => r.role);
@@ -84,9 +112,17 @@ export const findUsersByCode = async (code, schoolCode = null, db = pool) => {
        FROM staff
        WHERE employee_code = $1 AND user_id IS NOT NULL AND status = 'active'
        UNION ALL
-       SELECT user_id, school_id, 'student' AS source_role
-       FROM students
-       WHERE scholar_number = $1 AND user_id IS NOT NULL AND status = 'active'
+       SELECT st.user_id, st.school_id, 'student' AS source_role
+       FROM students st
+       WHERE st.user_id IS NOT NULL AND st.status = 'active'
+         AND (
+           st.scholar_number = $1
+           OR st.legacy_scholar_number = $1
+           OR EXISTS (
+             SELECT 1 FROM student_scholar_aliases ssa
+             WHERE ssa.student_id = st.id AND ssa.school_id = st.school_id AND ssa.legacy_number = $1
+           )
+         )
      ) matched
      JOIN users u ON u.id = matched.user_id
      JOIN schools s ON s.id = matched.school_id
@@ -97,13 +133,107 @@ export const findUsersByCode = async (code, schoolCode = null, db = pool) => {
 };
 
 export const saveRefreshToken = async (
-  { userId, tokenHash, expiresAt, userAgent, ipAddress },
+  {
+    userId,
+    tokenHash,
+    expiresAt,
+    userAgent,
+    ipAddress,
+    sessionId = null,
+    schoolId = null,
+    browser = null,
+    os = null,
+    deviceType = null,
+    approxLocation = null,
+  },
   db = pool
 ) => {
   await db.query(
-    `INSERT INTO refresh_tokens (user_id, token_hash, expires_at, user_agent, ip_address)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [userId, tokenHash, expiresAt, userAgent || null, ipAddress || null]
+    `INSERT INTO refresh_tokens (
+       user_id, token_hash, expires_at, user_agent, ip_address,
+       session_id, school_id, browser, os, device_type, approx_location, last_seen_at
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())`,
+    [
+      userId,
+      tokenHash,
+      expiresAt,
+      userAgent || null,
+      ipAddress || null,
+      sessionId || null,
+      schoolId || null,
+      browser || null,
+      os || null,
+      deviceType || null,
+      approxLocation || null,
+    ]
+  );
+};
+
+export const isSessionRevoked = async (sessionId, db = pool) => {
+  if (!sessionId) return false;
+  const { rows } = await db.query(
+    `SELECT 1 FROM refresh_tokens WHERE session_id = $1 AND revoked_at IS NOT NULL LIMIT 1`,
+    [sessionId]
+  );
+  return Boolean(rows[0]);
+};
+
+export const findSchoolIdByCode = async (schoolCode, db = pool) => {
+  if (!schoolCode) return null;
+  const { rows } = await db.query(
+    `SELECT id FROM schools WHERE UPPER(code) = $1 LIMIT 1`,
+    [String(schoolCode).trim().toUpperCase()]
+  );
+  return rows[0]?.id || null;
+};
+
+export const recordLoginHistoryEntry = async (
+  {
+    schoolId = null,
+    userId = null,
+    identifierAttempted = null,
+    status,
+    failureReason = null,
+    ipAddress = null,
+    approxLocation = null,
+    userAgent = null,
+    browser = null,
+    os = null,
+    deviceType = null,
+    sessionId = null,
+    clientType = 'web',
+  },
+  db = pool
+) => {
+  await db.query(
+    `INSERT INTO login_history (
+       school_id, user_id, identifier_attempted, status, failure_reason,
+       ip_address, approx_location, user_agent, browser, os, device_type, session_id, client_type
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      schoolId,
+      userId,
+      identifierAttempted ? String(identifierAttempted).slice(0, 180) : null,
+      status,
+      failureReason ? String(failureReason).slice(0, 120) : null,
+      ipAddress || null,
+      approxLocation || null,
+      userAgent || null,
+      browser || null,
+      os || null,
+      deviceType || null,
+      sessionId || null,
+      clientType || 'web',
+    ]
+  );
+};
+
+export const markUserLastLogin = async (userId, ipAddress = null, db = pool) => {
+  await db.query(
+    `UPDATE users SET last_login_at = NOW(), last_login_ip = $2 WHERE id = $1`,
+    [userId, ipAddress || null]
   );
 };
 

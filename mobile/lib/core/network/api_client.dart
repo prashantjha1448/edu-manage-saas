@@ -124,8 +124,8 @@ class ApiClient {
     _refreshCompleter = completer;
 
     try {
-      final refreshToken = await storage.readRefreshToken();
-      if (refreshToken == null || refreshToken.isEmpty) {
+      final refreshToken = kIsWeb ? null : await storage.readRefreshToken();
+      if (!kIsWeb && (refreshToken == null || refreshToken.isEmpty)) {
         completer.complete(false);
         return false;
       }
@@ -138,8 +138,10 @@ class ApiClient {
           receiveTimeout: const Duration(seconds: 15),
           headers: {
             'Accept': 'application/json',
-            'Cookie': 'refreshToken=$refreshToken',
+            if (!kIsWeb && refreshToken != null && refreshToken.isNotEmpty)
+              'Cookie': 'refreshToken=$refreshToken',
           },
+          extra: kIsWeb ? const {'withCredentials': true} : null,
         ),
       );
 
@@ -225,14 +227,12 @@ class ApiClient {
 
   Future<void> logoutRemote() async {
     try {
-      final refreshToken = await storage.readRefreshToken();
+      final refreshToken = kIsWeb ? null : await storage.readRefreshToken();
       await _dio.post<void>(
         '/auth/logout',
-        options: Options(
-          headers: refreshToken != null
-              ? {'Cookie': 'refreshToken=$refreshToken'}
-              : null,
-        ),
+        options: (!kIsWeb && refreshToken != null)
+            ? Options(headers: {'Cookie': 'refreshToken=$refreshToken'})
+            : null,
       );
     } catch (_) {
       // Local credentials are still wiped on logout even if offline

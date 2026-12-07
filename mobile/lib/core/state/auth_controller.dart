@@ -29,6 +29,8 @@ class AuthState {
     this.activeContext,
     this.sessionBanner,
     this.mfaChallenge,
+    this.isSubmitting = false,
+    this.errorMessage,
   });
 
   final bool isInitialized;
@@ -38,6 +40,8 @@ class AuthState {
   final AppContext? activeContext;
   final String? sessionBanner;
   final MobileMfaChallenge? mfaChallenge;
+  final bool isSubmitting;
+  final String? errorMessage;
 
   bool get needsContextSelection => isAuthenticated && activeContext == null;
 
@@ -52,6 +56,9 @@ class AuthState {
     bool clearBanner = false,
     MobileMfaChallenge? mfaChallenge,
     bool clearMfaChallenge = false,
+    bool? isSubmitting,
+    String? errorMessage,
+    bool clearError = false,
   }) {
     return AuthState(
       isInitialized: isInitialized ?? this.isInitialized,
@@ -64,6 +71,8 @@ class AuthState {
           clearBanner ? null : (sessionBanner ?? this.sessionBanner),
       mfaChallenge:
           clearMfaChallenge ? null : (mfaChallenge ?? this.mfaChallenge),
+      isSubmitting: isSubmitting ?? this.isSubmitting,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
 }
@@ -116,6 +125,24 @@ class AuthController extends AsyncNotifier<AuthState> {
     }
   }
 
+  Future<void> _runAuthTransition(Future<AuthState> Function() action) async {
+    final previous = state.value ??
+        const AuthState(isInitialized: true, isAuthenticated: false);
+    state = AsyncData<AuthState>(
+      previous.copyWith(isSubmitting: true, clearError: true),
+    );
+    try {
+      final next = await action();
+      state = AsyncData<AuthState>(next);
+    } catch (err) {
+      final message =
+          err is ApiException ? err.message : err.toString();
+      state = AsyncData<AuthState>(
+        previous.copyWith(isSubmitting: false, errorMessage: message),
+      );
+    }
+  }
+
   Future<void> login({
     required String identifier,
     required String password,
@@ -125,8 +152,7 @@ class AuthController extends AsyncNotifier<AuthState> {
     final storage = ref.read(secureStorageProvider);
     final config = ref.read(appConfigProvider);
 
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runAuthTransition(() async {
       final res = await api.post(
         '/auth/mobile/login',
         data: {
@@ -171,8 +197,7 @@ class AuthController extends AsyncNotifier<AuthState> {
     final api = ref.read(apiClientProvider);
     final storage = ref.read(secureStorageProvider);
 
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runAuthTransition(() async {
       final res = await api.post(
         '/auth/mobile/verify-2fa',
         data: {

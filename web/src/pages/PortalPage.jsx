@@ -12,9 +12,9 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
-import { apiRequest } from '../api/client.js';
 import AdminPeoplePanel from '../components/AdminPeoplePanel.jsx';
 import AcademicsFeesPanel from '../components/AcademicsFeesPanel.jsx';
+import AdminWorkspace from '../components/admin/AdminWorkspace.jsx';
 import WebsiteCustomizerPanel from '../components/WebsiteCustomizerPanel.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -46,13 +46,7 @@ export default function PortalPage() {
   }, [currentRoleEntry, activeSite?.id, resolveSchool]);
 
   useEffect(() => {
-    if (!activeSchoolId || activeRole !== 'admin') {
-      setStats(null);
-      return;
-    }
-    apiRequest(`/schools/${activeSchoolId}/admin/dashboard`)
-      .then((res) => setStats(res?.data || null))
-      .catch(() => setStats(null));
+    setStats(null);
   }, [activeSchoolId, activeRole]);
 
   if (loading || !isAuthenticated) {
@@ -61,6 +55,11 @@ export default function PortalPage() {
         <p>Loading school portal...</p>
       </main>
     );
+  }
+
+  const ERP_STAFF_ROLES = ['admin', 'principal', 'clerk', 'accountant', 'librarian'];
+  if (ERP_STAFF_ROLES.includes(activeRole) || currentRoleEntry?.is_custom_role) {
+    return <AdminWorkspace />;
   }
 
   const isAdmin = activeRole === 'admin';

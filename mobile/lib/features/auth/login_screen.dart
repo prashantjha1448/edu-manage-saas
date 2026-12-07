@@ -49,15 +49,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final authAsync = ref.watch(authControllerProvider);
     final config = ref.watch(appConfigProvider);
-    final isLoading = authAsync.isLoading;
+    final isLoading =
+        authAsync.isLoading || (authAsync.value?.isSubmitting ?? false);
     final banner = authAsync.value?.sessionBanner;
     final mfaChallenge = authAsync.value?.mfaChallenge;
     final error = authAsync.hasError ? authAsync.error : null;
 
-    String? errorMessage;
-    if (error is ApiException) {
+    String? errorMessage = authAsync.value?.errorMessage;
+    if (errorMessage == null && error is ApiException) {
       errorMessage = error.message;
-    } else if (error != null) {
+    } else if (errorMessage == null && error != null) {
       errorMessage = error.toString();
     }
 

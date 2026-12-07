@@ -42,6 +42,8 @@ export const createClassSchema = z.object({
   name: z.string().trim().min(1).max(50),
   displayOrder: z.number().int().min(0).optional(),
   allowStudentLogin: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  academicYearId: z.coerce.number().int().positive().nullable().optional(),
 });
 
 export const updateClassSchema = z
@@ -49,15 +51,32 @@ export const updateClassSchema = z
     name: z.string().trim().min(1).max(50).optional(),
     displayOrder: z.number().int().min(0).optional(),
     allowStudentLogin: z.boolean().optional(),
+    isActive: z.boolean().optional(),
+    academicYearId: z.coerce.number().int().positive().nullable().optional(),
   })
   .refine(
-    (d) => d.name !== undefined || d.displayOrder !== undefined || d.allowStudentLogin !== undefined,
+    (d) =>
+      d.name !== undefined ||
+      d.displayOrder !== undefined ||
+      d.allowStudentLogin !== undefined ||
+      d.isActive !== undefined ||
+      d.academicYearId !== undefined,
     { message: 'At least one field must be provided' }
   );
 
 export const createSectionSchema = z.object({
-  name: z.string().trim().min(1).max(10),
+  name: z.string().trim().min(1).max(50),
   capacity: z.number().int().positive().nullable().optional(),
+  displayOrder: z.number().int().min(0).optional(),
+  isActive: z.boolean().optional(),
+});
+
+export const listStructureQuerySchema = z.object({
+  includeInactive: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .transform((v) => v === 'true' || v === '1'),
+  academicYearId: z.coerce.number().int().positive().optional(),
 });
 
 export const createSubjectSchema = z.object({

@@ -1,5 +1,7 @@
 import { pool } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { ensureSchoolRbacSeeded } from '../../middlewares/rbac.middleware.js';
+import { ensureAdmissionDefaultsTx } from '../schoolAdmin/admissions.service.js';
 import { recordAuditLog } from '../audit/audit.repository.js';
 
 export const registerSchoolWithAdminTx = async ({
@@ -73,6 +75,9 @@ export const registerSchoolWithAdminTx = async ({
        VALUES ($1, $2, 'admin', TRUE)`,
       [adminUser.id, school.id]
     );
+
+    await ensureSchoolRbacSeeded(school.id, client);
+    await ensureAdmissionDefaultsTx(school.id, client);
 
     await recordAuditLog(
       {
@@ -183,23 +188,54 @@ export const findAcademicYearsBySchool = async (schoolId) => {
   return rows;
 };
 
-export const createClass = async ({ schoolId, name, displayOrder, allowStudentLogin }) => {
+export const createClass = async ({
+  schoolId,
+  name,
+  displayOrder,
+  allowStudentLogin,
+  isActive = true,
+  academicYearId = null,
+  actorUserId = null,
+}) => {
+  if (academicYearId) {
+    const ayRes = await pool.query(
+      `SELECT id FROM academic_years WHERE id = $1 AND school_id = $2`,
+      [academicYearId, schoolId]
+    );
+    if (!ayRes.rows[0]) {
+      throw new ApiError(404, 'Academic year not found in this school');
+    }
+  }
   const { rows } = await pool.query(
-    `INSERT INTO classes (school_id, name, display_order, allow_student_login)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, school_id, name, display_order, allow_student_login, created_at`,
-    [schoolId, name, displayOrder, allowStudentLogin]
+    `INSERT INTO classes (
+       school_id, name, display_order, allow_student_login, is_active, academic_year_id, created_by, updated_by
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+     RETURNING id, school_id, academic_year_id, name, display_order, allow_student_login, is_active, created_at, updated_at`,
+    [schoolId, name, displayOrder, allowStudentLogin, isActive, academicYearId, actorUserId]
   );
   return rows[0];
 };
 
-export const findClassesBySchool = async (schoolId) => {
+export const findClassesBySchool = async (
+  schoolId,
+  { activeOnly = true, academicYearId = null } = {}
+) => {
+  const params = [schoolId];
+  const conditions = ['school_id = $1'];
+  if (activeOnly) {
+    conditions.push('is_active = TRUE');
+  }
+  if (academicYearId) {
+    params.push(academicYearId);
+    conditions.push(`(academic_year_id = $${params.length} OR academic_year_id IS NULL)`);
+  }
   const { rows } = await pool.query(
-    `SELECT id, school_id, name, display_order, allow_student_login, created_at
+    `SELECT id, school_id, academic_year_id, name, display_order, allow_student_login, is_active, created_at, updated_at
      FROM classes
-     WHERE school_id = $1
-     ORDER BY display_order ASC, name ASC`,
-    [schoolId]
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY display_order ASC, name ASC, id ASC`,
+    params
   );
   return rows;
 };
@@ -210,20 +246,41 @@ export const updateClassById = async ({
   name,
   displayOrder,
   allowStudentLogin,
+  isActive,
+  academicYearId,
+  hasAcademicYearId = false,
+  actorUserId = null,
 }) => {
+  if (hasAcademicYearId && academicYearId) {
+    const ayRes = await pool.query(
+      `SELECT id FROM academic_years WHERE id = $1 AND school_id = $2`,
+      [academicYearId, schoolId]
+    );
+    if (!ayRes.rows[0]) {
+      throw new ApiError(404, 'Academic year not found in this school');
+    }
+  }
   const { rows } = await pool.query(
     `UPDATE classes
      SET name = COALESCE($3, name),
          display_order = COALESCE($4, display_order),
-         allow_student_login = COALESCE($5, allow_student_login)
+         allow_student_login = COALESCE($5, allow_student_login),
+         is_active = COALESCE($6, is_active),
+         academic_year_id = CASE WHEN $7::boolean THEN $8 ELSE academic_year_id END,
+         updated_by = COALESCE($9, updated_by),
+         updated_at = NOW()
      WHERE id = $1 AND school_id = $2
-     RETURNING id, school_id, name, display_order, allow_student_login, created_at`,
+     RETURNING id, school_id, academic_year_id, name, display_order, allow_student_login, is_active, created_at, updated_at`,
     [
       classId,
       schoolId,
       name ?? null,
       displayOrder ?? null,
       allowStudentLogin ?? null,
+      isActive ?? null,
+      Boolean(hasAcademicYearId),
+      academicYearId ?? null,
+      actorUserId,
     ]
   );
   if (!rows[0]) {
@@ -232,7 +289,15 @@ export const updateClassById = async ({
   return rows[0];
 };
 
-export const createSection = async ({ schoolId, classId, name, capacity = null }) => {
+export const createSection = async ({
+  schoolId,
+  classId,
+  name,
+  capacity = null,
+  displayOrder,
+  isActive = true,
+  actorUserId = null,
+}) => {
   const classRes = await pool.query(
     `SELECT id FROM classes WHERE id = $1 AND school_id = $2`,
     [classId, schoolId]
@@ -241,21 +306,36 @@ export const createSection = async ({ schoolId, classId, name, capacity = null }
     throw new ApiError(404, 'Class not found in this school');
   }
 
+  let resolvedOrder = displayOrder;
+  if (resolvedOrder === undefined || resolvedOrder === null) {
+    const maxRes = await pool.query(
+      `SELECT COALESCE(MAX(display_order), 0)::int + 1 AS next_order FROM sections WHERE school_id = $1 AND class_id = $2`,
+      [schoolId, classId]
+    );
+    resolvedOrder = maxRes.rows[0].next_order;
+  }
+
   const { rows } = await pool.query(
-    `INSERT INTO sections (school_id, class_id, name, capacity)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id, school_id, class_id, name, capacity, created_at`,
-    [schoolId, classId, name, capacity]
+    `INSERT INTO sections (
+       school_id, class_id, name, capacity, display_order, is_active, created_by, updated_by
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+     RETURNING id, school_id, class_id, name, capacity, display_order, is_active, class_teacher_id, created_at, updated_at`,
+    [schoolId, classId, name, capacity, resolvedOrder, isActive, actorUserId]
   );
   return rows[0];
 };
 
-export const findSectionsByClass = async ({ schoolId, classId }) => {
+export const findSectionsByClass = async ({ schoolId, classId, activeOnly = true }) => {
+  const conditions = ['school_id = $1', 'class_id = $2'];
+  if (activeOnly) {
+    conditions.push('is_active = TRUE');
+  }
   const { rows } = await pool.query(
-    `SELECT id, school_id, class_id, name, capacity, created_at
+    `SELECT id, school_id, class_id, name, capacity, display_order, is_active, class_teacher_id, created_at, updated_at
      FROM sections
-     WHERE school_id = $1 AND class_id = $2
-     ORDER BY name ASC`,
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY display_order ASC, name ASC, id ASC`,
     [schoolId, classId]
   );
   return rows;

@@ -25,14 +25,18 @@ import {
   issueOtp,
   verifyOtpBeforeConsume,
 } from '../otp/otp.service.js';
+import { parseUserAgent } from '../../utils/clientDevice.js';
 import {
   findRefreshTokenByHash,
+  findSchoolIdByCode,
   findUserByEmail,
   findUserById,
   findUserByPhone,
   findUserContexts,
   findUsersByCode,
   findUserSchoolRoles,
+  markUserLastLogin,
+  recordLoginHistoryEntry,
   revokeAllUserRefreshTokens,
   revokeRefreshToken,
   saveRefreshToken,
@@ -51,14 +55,63 @@ const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const hashToken = (token) =>
   crypto.createHash('sha256').update(token).digest('hex');
 
+const safeRecordLoginHistory = async (deps, entry) => {
+  if (typeof deps?.recordLoginHistoryEntry !== 'function') return;
+  try {
+    const parsedUa = parseUserAgent(entry.userAgent);
+    await deps.recordLoginHistoryEntry({
+      ...entry,
+      browser: entry.browser || parsedUa.browser,
+      os: entry.os || parsedUa.os,
+      deviceType: entry.deviceType || parsedUa.deviceType,
+    });
+  } catch {
+    // Do not block auth responses if login history insert fails in non-standard contexts
+  }
+};
+
+const safeResolveSchoolIdForHistory = async (deps, { userId = null, roles = null, schoolCode = null } = {}) => {
+  try {
+    if (Array.isArray(roles) && roles[0]?.school_id) return Number(roles[0].school_id);
+    if (userId && typeof deps?.findUserSchoolRoles === 'function') {
+      const userRoles = await deps.findUserSchoolRoles(userId);
+      if (userRoles?.[0]?.school_id) return Number(userRoles[0].school_id);
+    }
+    if (schoolCode && typeof deps?.findSchoolIdByCode === 'function') {
+      return await deps.findSchoolIdByCode(schoolCode);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
 const issueSessionTokens = async (
-  { userId, clientType = 'web', userAgent, ipAddress },
+  {
+    userId,
+    clientType = 'web',
+    userAgent,
+    ipAddress,
+    approxLocation = null,
+    schoolId = null,
+    sessionId = null,
+  },
   deps = { saveRefreshToken }
 ) => {
   const normalizedClientType = clientType === 'mobile' ? 'mobile' : 'web';
-  const accessToken = signAccessToken({ userId, clientType: normalizedClientType });
-  const refreshToken = signRefreshToken({ userId, clientType: normalizedClientType });
+  const resolvedSessionId = sessionId || crypto.randomUUID();
+  const accessToken = signAccessToken({
+    userId,
+    clientType: normalizedClientType,
+    sessionId: resolvedSessionId,
+  });
+  const refreshToken = signRefreshToken({
+    userId,
+    clientType: normalizedClientType,
+    sessionId: resolvedSessionId,
+  });
   const refreshTokenHash = hashToken(refreshToken);
+  const { browser, os, deviceType } = parseUserAgent(userAgent);
 
   await deps.saveRefreshToken({
     userId,
@@ -66,9 +119,15 @@ const issueSessionTokens = async (
     expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
     userAgent,
     ipAddress,
+    sessionId: resolvedSessionId,
+    schoolId,
+    browser,
+    os,
+    deviceType,
+    approxLocation,
   });
 
-  return { accessToken, refreshToken, refreshTokenHash };
+  return { accessToken, refreshToken, refreshTokenHash, sessionId: resolvedSessionId };
 };
 
 const resolveUserByIdentifier = async (
@@ -101,6 +160,9 @@ const defaultAuthDeps = {
   findUsersByCode,
   findUserSchoolRoles,
   findUserById,
+  findSchoolIdByCode,
+  recordLoginHistoryEntry,
+  markUserLastLogin,
   saveRefreshToken,
   saveUserTotpEnrollment,
   findRefreshTokenByHash,
@@ -113,6 +175,95 @@ const defaultAuthDeps = {
   consumePasswordResetTokenTx,
 };
 
+const logDevAuthRejection = (reason, meta = {}) => {
+  if (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'test') {
+    return;
+  }
+  logger.warn('Auth login rejected (dev diagnostic)', { reason, ...meta });
+};
+
+const verifyCredentialsWithLockout = async (
+  { identifier, password, schoolCode, userAgent = null, ipAddress = null, approxLocation = null, clientType = 'web' },
+  deps = defaultAuthDeps
+) => {
+  const lockout = deps.loginLockout || loginLockout;
+  const detected = detectIdentifierType(identifier);
+  const lockoutKey = detected.value;
+  await lockout.assertNotLocked(lockoutKey);
+
+  const user = await resolveUserByIdentifier(identifier, schoolCode, deps);
+
+  if (user && user.account_status === 'suspended') {
+    const schoolId = await safeResolveSchoolIdForHistory(deps, { userId: user.id, schoolCode });
+    await safeRecordLoginHistory(deps, {
+      schoolId,
+      userId: user.id,
+      identifierAttempted: identifier,
+      status: 'failed',
+      failureReason: 'account_suspended',
+      ipAddress,
+      approxLocation,
+      userAgent,
+      clientType,
+    });
+    throw new ApiError(403, 'This account has been suspended by your school administrator');
+  }
+
+  if (!user || !user.is_active || !user.password_hash) {
+    const reason = !user
+      ? 'user_not_found'
+      : user.account_status === 'invited' || !user.password_hash
+        ? 'account_invited_password_not_set'
+        : 'user_inactive';
+    logDevAuthRejection(reason, {
+      identifierType: detected.type,
+      hasSchoolCode: Boolean(schoolCode),
+      ...(user?.id ? { userId: user.id } : {}),
+    });
+    const schoolId = await safeResolveSchoolIdForHistory(deps, { userId: user?.id || null, schoolCode });
+    await safeRecordLoginHistory(deps, {
+      schoolId,
+      userId: user?.id || null,
+      identifierAttempted: identifier,
+      status: 'failed',
+      failureReason: reason,
+      ipAddress,
+      approxLocation,
+      userAgent,
+      clientType,
+    });
+    await lockout.recordFailure(lockoutKey);
+    throw new ApiError(401, 'Invalid credentials');
+  }
+
+  const isPasswordValid = await bcrypt.compare(password, user.password_hash);
+  if (!isPasswordValid) {
+    logDevAuthRejection('password_mismatch', {
+      userId: user.id,
+      identifierType: detected.type,
+      hasLeadingOrTrailingWhitespace: password !== password.trim(),
+      passwordLength: password.length,
+    });
+    const schoolId = await safeResolveSchoolIdForHistory(deps, { userId: user.id, schoolCode });
+    await safeRecordLoginHistory(deps, {
+      schoolId,
+      userId: user.id,
+      identifierAttempted: identifier,
+      status: 'failed',
+      failureReason: 'password_mismatch',
+      ipAddress,
+      approxLocation,
+      userAgent,
+      clientType,
+    });
+    await lockout.recordFailure(lockoutKey);
+    throw new ApiError(401, 'Invalid credentials');
+  }
+
+  await lockout.clearFailures(lockoutKey);
+  return user;
+};
+
 export const loginWithPassword = async (
   {
     identifier,
@@ -121,38 +272,37 @@ export const loginWithPassword = async (
     clientType = 'web',
     userAgent,
     ipAddress,
+    approxLocation = null,
   },
   deps = defaultAuthDeps
 ) => {
-  const lockout = deps.loginLockout || loginLockout;
-  const lockoutKey = detectIdentifierType(identifier).value;
-  await lockout.assertNotLocked(lockoutKey);
-
-  const user = await resolveUserByIdentifier(identifier, schoolCode, deps);
-
-  if (!user || !user.is_active || !user.password_hash) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid credentials');
-  }
-
-  const isPasswordValid = await bcrypt.compare(password, user.password_hash);
-  if (!isPasswordValid) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid credentials');
-  }
-
-  await lockout.clearFailures(lockoutKey);
+  const user = await verifyCredentialsWithLockout(
+    { identifier, password, schoolCode, userAgent, ipAddress, approxLocation, clientType },
+    deps
+  );
 
   const normalizedClientType = clientType === 'mobile' ? 'mobile' : 'web';
   const allRoles = await deps.findUserSchoolRoles(user.id);
-  const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
+  const MOBILE_PORTAL_ROLES = new Set(['teacher', 'student', 'parent', 'guard', 'driver']);
+  const nonAdminRoles = allRoles.filter((r) => MOBILE_PORTAL_ROLES.has(r.role));
   const hasAdminRole = allRoles.some((r) => r.role === 'admin');
+  const primarySchoolId = await safeResolveSchoolIdForHistory(deps, { userId: user.id, roles: allRoles, schoolCode });
 
   if (
     normalizedClientType === 'mobile' &&
-    hasAdminRole &&
     nonAdminRoles.length === 0
   ) {
+    await safeRecordLoginHistory(deps, {
+      schoolId: primarySchoolId,
+      userId: user.id,
+      identifierAttempted: identifier,
+      status: 'failed',
+      failureReason: 'admin_web_only',
+      ipAddress,
+      approxLocation,
+      userAgent,
+      clientType: normalizedClientType,
+    });
     throw new ApiError(403, 'Admin access web par hai');
   }
 
@@ -195,15 +345,30 @@ export const loginWithPassword = async (
 
   const roles = normalizedClientType === 'mobile' ? nonAdminRoles : allRoles;
 
-  const { accessToken, refreshToken } = await issueSessionTokens(
+  const { accessToken, refreshToken, sessionId } = await issueSessionTokens(
     {
       userId: user.id,
       clientType: normalizedClientType,
       userAgent,
       ipAddress,
+      approxLocation,
+      schoolId: primarySchoolId,
     },
     deps
   );
+
+  await safeRecordLoginHistory(deps, {
+    schoolId: primarySchoolId,
+    userId: user.id,
+    identifierAttempted: identifier,
+    status: 'success',
+    ipAddress,
+    approxLocation,
+    userAgent,
+    sessionId,
+    clientType: normalizedClientType,
+  });
+  await deps.markUserLastLogin?.(user.id, ipAddress).catch?.(() => {});
 
   return {
     user: {
@@ -223,29 +388,16 @@ export const initiateMobileLoginWith2fa = async (
   { identifier, password, schoolCode },
   deps = defaultAuthDeps
 ) => {
-  const lockout = deps.loginLockout || loginLockout;
-  const lockoutKey = detectIdentifierType(identifier).value;
-  await lockout.assertNotLocked(lockoutKey);
-
-  const user = await resolveUserByIdentifier(identifier, schoolCode, deps);
-
-  if (!user || !user.is_active || !user.password_hash) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid credentials');
-  }
-
-  const isPasswordValid = await bcrypt.compare(password, user.password_hash);
-  if (!isPasswordValid) {
-    await lockout.recordFailure(lockoutKey);
-    throw new ApiError(401, 'Invalid credentials');
-  }
-
-  await lockout.clearFailures(lockoutKey);
+  const user = await verifyCredentialsWithLockout(
+    { identifier, password, schoolCode },
+    deps
+  );
 
   const allRoles = await deps.findUserSchoolRoles(user.id);
-  const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
+  const MOBILE_PORTAL_ROLES = new Set(['teacher', 'student', 'parent', 'guard', 'driver']);
+  const nonAdminRoles = allRoles.filter((r) => MOBILE_PORTAL_ROLES.has(r.role));
 
-  if (allRoles.some((r) => r.role === 'admin') && nonAdminRoles.length === 0) {
+  if (nonAdminRoles.length === 0) {
     throw new ApiError(403, 'Admin access web par hai');
   }
 
@@ -273,7 +425,7 @@ export const initiateMobileLoginWith2fa = async (
 };
 
 export const verifyMobileLogin2fa = async (
-  { mfaToken, otp, userAgent, ipAddress },
+  { mfaToken, otp, userAgent, ipAddress, approxLocation = null },
   deps = defaultAuthDeps
 ) => {
   const decoded = verifyMobile2faToken(mfaToken);
@@ -281,33 +433,64 @@ export const verifyMobileLogin2fa = async (
     throw new ApiError(401, 'Invalid mobile 2FA challenge token');
   }
 
-  const otpId = await (deps.verifyOtpBeforeConsume || verifyOtpBeforeConsume)({
-    identifier: decoded.mfaIdentifier,
-    purpose: 'mobile_login_2fa',
-    otp,
-  });
-  await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
+  try {
+    const otpId = await (deps.verifyOtpBeforeConsume || verifyOtpBeforeConsume)({
+      identifier: decoded.mfaIdentifier,
+      purpose: 'mobile_login_2fa',
+      otp,
+    });
+    await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
+  } catch (err) {
+    await safeRecordLoginHistory(deps, {
+      userId: decoded.userId,
+      identifierAttempted: decoded.mfaIdentifier,
+      status: 'failed',
+      failureReason: 'mobile_2fa_failed',
+      ipAddress,
+      approxLocation,
+      userAgent,
+      clientType: 'mobile',
+    });
+    throw err;
+  }
 
   const user = await deps.findUserById(decoded.userId);
-  if (!user || !user.is_active) {
+  if (!user || !user.is_active || user.account_status === 'suspended') {
     throw new ApiError(401, 'Account not found or inactive');
   }
 
   const allRoles = await deps.findUserSchoolRoles(user.id);
-  const nonAdminRoles = allRoles.filter((r) => r.role !== 'admin');
-  if (allRoles.some((r) => r.role === 'admin') && nonAdminRoles.length === 0) {
+  const MOBILE_PORTAL_ROLES = new Set(['teacher', 'student', 'parent', 'guard', 'driver']);
+  const nonAdminRoles = allRoles.filter((r) => MOBILE_PORTAL_ROLES.has(r.role));
+  if (nonAdminRoles.length === 0) {
     throw new ApiError(403, 'Admin access web par hai');
   }
 
-  const { accessToken, refreshToken } = await issueSessionTokens(
+  const primarySchoolId = nonAdminRoles[0]?.school_id ? Number(nonAdminRoles[0].school_id) : null;
+  const { accessToken, refreshToken, sessionId } = await issueSessionTokens(
     {
       userId: user.id,
       clientType: 'mobile',
       userAgent,
       ipAddress,
+      approxLocation,
+      schoolId: primarySchoolId,
     },
     deps
   );
+
+  await safeRecordLoginHistory(deps, {
+    schoolId: primarySchoolId,
+    userId: user.id,
+    identifierAttempted: decoded.mfaIdentifier,
+    status: 'success',
+    ipAddress,
+    approxLocation,
+    userAgent,
+    sessionId,
+    clientType: 'mobile',
+  });
+  await deps.markUserLastLogin?.(user.id, ipAddress).catch?.(() => {});
 
   return {
     user: {
@@ -384,9 +567,10 @@ export const getCurrentUser = async (
     throw new ApiError(401, 'User not found or inactive');
   }
   const allRoles = await deps.findUserSchoolRoles(user.id);
+  const MOBILE_PORTAL_ROLES = new Set(['teacher', 'student', 'parent', 'guard', 'driver']);
   const roles =
     clientType === 'mobile'
-      ? allRoles.filter((r) => r.role !== 'admin')
+      ? allRoles.filter((r) => MOBILE_PORTAL_ROLES.has(r.role))
       : allRoles;
   return {
     user: {
@@ -561,7 +745,7 @@ export const requestSchoolAdminEmailOtp = async (
 };
 
 export const verifySchoolAdminWeb2fa = async (
-  { mfaToken, totpCode, emailOtp, userAgent, ipAddress },
+  { mfaToken, totpCode, emailOtp, userAgent, ipAddress, approxLocation = null },
   deps = defaultAuthDeps
 ) => {
   const decoded = verifySchoolAdminMfaToken(mfaToken);
@@ -570,10 +754,15 @@ export const verifySchoolAdminWeb2fa = async (
   await lockout.assertNotLocked(lockoutKey);
 
   const user = await deps.findUserById(decoded.userId);
-  if (!user || !user.is_active) {
+  if (!user || !user.is_active || user.account_status === 'suspended') {
     await lockout.recordFailure(lockoutKey);
     throw new ApiError(401, 'School admin 2FA verification failed');
   }
+
+  const roles = deps.findUserSchoolRoles
+    ? await deps.findUserSchoolRoles(user.id)
+    : [];
+  const primarySchoolId = await safeResolveSchoolIdForHistory(deps, { userId: user.id, roles });
 
   if (emailOtp) {
     if (!user.email) {
@@ -588,11 +777,33 @@ export const verifySchoolAdminWeb2fa = async (
       });
       await (deps.consumeVerifiedOtp || consumeVerifiedOtp)(otpId);
     } catch (err) {
+      await safeRecordLoginHistory(deps, {
+        schoolId: primarySchoolId,
+        userId: user.id,
+        identifierAttempted: user.email,
+        status: 'failed',
+        failureReason: '2fa_email_otp_failed',
+        ipAddress,
+        approxLocation,
+        userAgent,
+        clientType: 'web',
+      });
       await lockout.recordFailure(lockoutKey);
       throw err;
     }
   } else {
     if (!user.totp_secret || !verifyTotpCode({ secret: user.totp_secret, code: totpCode })) {
+      await safeRecordLoginHistory(deps, {
+        schoolId: primarySchoolId,
+        userId: user.id,
+        identifierAttempted: user.email || user.phone,
+        status: 'failed',
+        failureReason: '2fa_totp_failed',
+        ipAddress,
+        approxLocation,
+        userAgent,
+        clientType: 'web',
+      });
       await lockout.recordFailure(lockoutKey);
       throw new ApiError(401, 'Invalid 6-digit TOTP authenticator code');
     }
@@ -603,11 +814,23 @@ export const verifySchoolAdminWeb2fa = async (
   }
   await lockout.clearFailures(lockoutKey);
 
-  const roles = await deps.findUserSchoolRoles(user.id);
-  const { accessToken, refreshToken } = await issueSessionTokens(
-    { userId: user.id, clientType: 'web', userAgent, ipAddress },
+  const { accessToken, refreshToken, sessionId } = await issueSessionTokens(
+    { userId: user.id, clientType: 'web', userAgent, ipAddress, approxLocation, schoolId: primarySchoolId },
     deps
   );
+
+  await safeRecordLoginHistory(deps, {
+    schoolId: primarySchoolId,
+    userId: user.id,
+    identifierAttempted: user.email || user.phone,
+    status: 'success',
+    ipAddress,
+    approxLocation,
+    userAgent,
+    sessionId,
+    clientType: 'web',
+  });
+  await deps.markUserLastLogin?.(user.id, ipAddress).catch?.(() => {});
 
   return {
     user: {

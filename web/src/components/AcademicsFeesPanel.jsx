@@ -140,7 +140,7 @@ export default function AcademicsFeesPanel({ schoolId, activeRole, section }) {
                       setNewClass({ ...newClass, allowStudentLogin: e.target.checked })
                     }
                   />
-                  <span>Allow Independent Student Login (Class 5+)</span>
+                  <span>Allow Independent Student Login</span>
                 </label>
                 <button type="submit" className="btn btn-primary btn-sm">
                   Add Class
@@ -184,7 +184,7 @@ export default function AcademicsFeesPanel({ schoolId, activeRole, section }) {
                 {classes.map((c) => (
                   <li key={c.id}>
                     <strong>{c.name}</strong> — Student Login:{' '}
-                    {c.allow_student_login ? 'Enabled (5–12)' : 'Parent-Only'}
+                    {c.allow_student_login ? 'Enabled' : 'Parent-Only'}
                   </li>
                 ))}
               </ul>

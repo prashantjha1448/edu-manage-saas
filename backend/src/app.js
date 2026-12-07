@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser'
 import { pool } from './config/db.js'
 import { ApiError } from './utils/ApiError.js'
 import { requestLogger } from './utils/logger.js'
-import { createRateLimiter } from './utils/rateLimiter.js'
+import { createRateLimiter, getVerifiedAuthSubject } from './utils/rateLimiter.js'
 import { openApiSpec, renderDocsHtml } from './docs/openapi.js'
 import authRoutes, { meRouter } from './modules/auth/auth.routes.js'
 import studentsRoutes from './modules/students/students.routes.js'
@@ -22,6 +22,11 @@ import adminRoutes from './modules/admin/admin.routes.js'
 import platformRoutes from './modules/platform/platform.routes.js'
 import leavesRoutes from './modules/leaves/leaves.routes.js'
 import salaryRoutes from './modules/salary/salary.routes.js'
+import {
+  resolveLocalPrivateDocumentPath,
+  resolveLocalPublicMediaPath,
+  verifyLocalPrivateDocumentToken,
+} from './utils/cloudinary.js'
 import { errorHandler, notFound } from './middlewares/errorHandler.js'
 
 
@@ -31,11 +36,24 @@ const app = express()
 // Respect X-Forwarded-For behind AWS ALB / Nginx / reverse proxies
 app.set('trust proxy', 1)
 
+// Unauthenticated & IP flood limiter (verified authenticated traffic uses per-tenant, per-user bucket below)
 const apiLimiter = createRateLimiter({
     windowMs: 15 * 60 * 1000,
     max: 300,
-    prefix: 'rl:api',
-    message: 'Too many requests. Please slow down.',
+    prefix: 'rl:api:ip',
+    keyScope: 'ip',
+    skip: (req) => Boolean(getVerifiedAuthSubject(req)),
+    message: 'Too many requests from this IP. Please slow down.',
+})
+
+// Authenticated tenant-aware and user-aware API limiter (isolated per school + user)
+const tenantUserApiLimiter = createRateLimiter({
+    windowMs: 5 * 60 * 1000,
+    max: 300,
+    prefix: 'rl:api:tenant-user',
+    keyScope: 'tenant-user',
+    skip: (req) => !getVerifiedAuthSubject(req),
+    message: 'Too many API requests for your session. Please slow down.',
 })
 
 const DEV_LOCAL_ORIGINS = [
@@ -63,11 +81,18 @@ export const getAllowedOrigins = (env = process.env) => {
     return new Set(origins);
 };
 
+const DEV_LOCAL_ORIGIN_REGEX = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d{2,5}$/i;
+
+export const isDevLocalOrigin = (origin, env = process.env) =>
+    env.NODE_ENV !== 'production' && typeof origin === 'string' && DEV_LOCAL_ORIGIN_REGEX.test(origin);
+
 app.use(helmet())
 app.use(cors({
     origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        if (getAllowedOrigins().has(origin)) return callback(null, true);
+        if (getAllowedOrigins().has(origin) || isDevLocalOrigin(origin)) {
+            return callback(null, true);
+        }
         return callback(new ApiError(403, 'CORS origin not allowed'));
     },
     credentials: true,
@@ -107,7 +132,7 @@ app.get('/api/v1/health/ready', async (_req, res) => {
 })
 
 app.use('/api/v1/webhooks', razorpayWebhookRouter);
-app.use('/api/v1', apiLimiter)
+app.use('/api/v1', apiLimiter, tenantUserApiLimiter)
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/me', meRouter);
@@ -124,6 +149,64 @@ app.use('/api/v1/schools/:schoolId/notifications', notificationsRoutes);
 app.use('/api/v1/schools/:schoolId/profiles', schoolProfilesRoutes);
 app.use('/api/v1/schools/:schoolId/transport', transportRoutes);
 app.use('/api/v1/schools/:schoolId/admin', adminRoutes);
+
+// Signed short-lived private admission document viewer (HMAC-verified, strict no-sniff)
+app.get('/api/v1/admission-documents/:docId/file', async (req, res, next) => {
+  try {
+    const docId = Number(req.params.docId);
+    const exp = req.query.exp;
+    const sig = req.query.sig;
+    if (!Number.isInteger(docId) || docId <= 0 || !exp || !sig) {
+      throw new ApiError(401, 'Valid signed document token is required');
+    }
+    const { rows } = await pool.query(
+      `SELECT id, public_id, storage_provider, mime_type, original_filename
+       FROM admission_documents WHERE id = $1 LIMIT 1`,
+      [docId]
+    );
+    const doc = rows[0];
+    if (!doc || doc.storage_provider !== 'local_private') {
+      throw new ApiError(404, 'Private document not found');
+    }
+    const valid = verifyLocalPrivateDocumentToken({
+      documentId: doc.id,
+      storageKey: doc.public_id,
+      expiresAtUnix: exp,
+      signature: sig,
+    });
+    if (!valid) {
+      throw new ApiError(401, 'Signed document URL is invalid or expired');
+    }
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'private, no-store');
+    res.type(doc.mime_type || 'application/octet-stream');
+    res.sendFile(resolveLocalPrivateDocumentPath(doc.public_id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Safe read-only local fallback media stream (branding logos, banners, profile photos)
+app.get('/api/v1/schools/:schoolId/media/:folder/:filename', (req, res, next) => {
+  try {
+    const schoolId = Number(req.params.schoolId);
+    if (!Number.isInteger(schoolId) || schoolId <= 0) {
+      throw new ApiError(400, 'Valid schoolId is required');
+    }
+    const fullPath = resolveLocalPublicMediaPath({
+      schoolId,
+      folder: String(req.params.folder || ''),
+      filename: String(req.params.filename || ''),
+    });
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.sendFile(fullPath, (err) => {
+      if (err) next(new ApiError(404, 'Media file not found'));
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use('/api/v1/schools', schoolsRoutes);
 app.use('/api/v1/platform', platformRoutes);
 

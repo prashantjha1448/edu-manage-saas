@@ -56,6 +56,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (isLegal) return null;
 
       if (auth == null || !auth.isInitialized) {
+        if (authAsync.hasError && !authAsync.isLoading) {
+          return loc == '/login' ? null : '/login';
+        }
         return loc == '/splash' ? null : '/splash';
       }
 

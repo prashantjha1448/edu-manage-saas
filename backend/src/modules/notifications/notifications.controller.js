@@ -84,10 +84,10 @@ export const getSchoolAnnouncements = async (req, res) => {
       [schoolId]
     ),
     pool.query(
-      `SELECT id, title, message AS body, severity AS category, starts_at, ends_at, created_at
+      `SELECT id, title, body, severity AS category, starts_at, ends_at, created_at
        FROM platform_announcements
        WHERE is_published = TRUE
-         AND (target_scope = 'all' OR target_school_id = $1)
+         AND (target_scope IN ('all_schools', 'active_schools') OR $1::int = ANY(target_school_ids))
          AND (starts_at IS NULL OR starts_at <= NOW())
          AND (ends_at IS NULL OR ends_at >= NOW())
        ORDER BY created_at DESC

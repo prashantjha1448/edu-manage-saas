@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Palette, Save } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useTenant } from '../context/TenantContext.jsx';
+import CloudinaryUploadField from './admin/CloudinaryUploadField.jsx';
 
 export default function WebsiteCustomizerPanel({ schoolId }) {
   const { activeSite, setActiveSite } = useTenant();
@@ -22,7 +23,7 @@ export default function WebsiteCustomizerPanel({ schoolId }) {
     aboutHeading: '',
     aboutText: '',
     principalMessage: '',
-    galleryText: '',
+    galleryUrls: [],
   });
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState({ type: '', message: '' });
@@ -46,9 +47,7 @@ export default function WebsiteCustomizerPanel({ schoolId }) {
       aboutHeading: activeSite.about_heading || '',
       aboutText: activeSite.about_text || '',
       principalMessage: activeSite.principal_message || '',
-      galleryText: Array.isArray(activeSite.gallery_urls)
-        ? activeSite.gallery_urls.join('\n')
-        : '',
+      galleryUrls: Array.isArray(activeSite.gallery_urls) ? activeSite.gallery_urls : [],
     });
   }, [activeSite, schoolId]);
 
@@ -57,10 +56,7 @@ export default function WebsiteCustomizerPanel({ schoolId }) {
     setSaving(true);
     setStatus({ type: '', message: '' });
     try {
-      const galleryUrls = form.galleryText
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const galleryUrls = Array.isArray(form.galleryUrls) ? form.galleryUrls : [];
 
       const res = await apiRequest(`/schools/${schoolId}/branding`, {
         method: 'PATCH',
@@ -202,26 +198,22 @@ export default function WebsiteCustomizerPanel({ schoolId }) {
         </div>
 
         <div className="grid-auto">
-          <div className="field">
-            <label htmlFor="brand-logo">School Logo Image URL</label>
-            <input
-              id="brand-logo"
-              type="url"
-              value={form.logoUrl}
-              onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-              placeholder="https://..."
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="brand-hero-img">Hero Banner Image URL</label>
-            <input
-              id="brand-hero-img"
-              type="url"
-              value={form.heroImageUrl}
-              onChange={(e) => setForm({ ...form, heroImageUrl: e.target.value })}
-              placeholder="https://..."
-            />
-          </div>
+          <CloudinaryUploadField
+            schoolId={schoolId}
+            folder="branding"
+            label="School Logo"
+            valueUrl={form.logoUrl}
+            publicId={form.logoPublicId || ''}
+            onChange={({ publicId, url }) => setForm({ ...form, logoPublicId: publicId, logoUrl: url })}
+          />
+          <CloudinaryUploadField
+            schoolId={schoolId}
+            folder="branding"
+            label="Hero Banner Image"
+            valueUrl={form.heroImageUrl}
+            publicId={form.heroImagePublicId || ''}
+            onChange={({ publicId, url }) => setForm({ ...form, heroImagePublicId: publicId, heroImageUrl: url })}
+          />
           <div className="field">
             <label htmlFor="brand-video">Campus Video URL (YouTube embed or MP4)</label>
             <input
@@ -264,14 +256,31 @@ export default function WebsiteCustomizerPanel({ schoolId }) {
         </div>
 
         <div className="field">
-          <label htmlFor="brand-gallery">Campus Gallery Image URLs (one URL per line)</label>
-          <textarea
-            id="brand-gallery"
-            rows={3}
-            value={form.galleryText}
-            onChange={(e) => setForm({ ...form, galleryText: e.target.value })}
-            placeholder="https://example.com/photo1.jpg"
+          <CloudinaryUploadField
+            schoolId={schoolId}
+            folder="branding"
+            label="Campus Gallery Images"
+            onChange={({ url }) => {
+              if (!url) return;
+              setForm((prev) => ({ ...prev, galleryUrls: [...(prev.galleryUrls || []), url] }));
+            }}
           />
+          {Array.isArray(form.galleryUrls) && form.galleryUrls.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+              {form.galleryUrls.map((gUrl, idx) => (
+                <div key={`${gUrl}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #cbd5e1', borderRadius: 8, padding: '0.25rem 0.4rem' }}>
+                  <img src={gUrl} alt="" style={{ width: 40, height: 28, objectFit: 'cover', borderRadius: 4 }} />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setForm((prev) => ({ ...prev, galleryUrls: prev.galleryUrls.filter((_, i) => i !== idx) }))}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div>

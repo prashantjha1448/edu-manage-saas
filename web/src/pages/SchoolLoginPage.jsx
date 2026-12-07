@@ -5,6 +5,14 @@ import SeoHead from '../components/SeoHead.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useTenant } from '../context/TenantContext.jsx';
 
+const DEV_DEMO_ACCOUNTS = [
+  { label: 'Dual (Parent + Teacher)', email: 'dual@chhdemo.edu.in' },
+  { label: 'School Admin', email: 'admin@chhdemo.edu.in' },
+  { label: 'Teacher', email: 'teacher@chhdemo.edu.in' },
+  { label: 'Student', email: 'student@chhdemo.edu.in' },
+  { label: 'Parent', email: 'parent@chhdemo.edu.in' },
+];
+
 export default function SchoolLoginPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
@@ -327,6 +335,11 @@ export default function SchoolLoginPage() {
                 {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
               </button>
             </div>
+            {password && password !== password.trim() && (
+              <small style={{ color: '#b45309', marginTop: '0.25rem', display: 'block' }}>
+                Heads up: password starts or ends with a space.
+              </small>
+            )}
           </div>
 
           {!activeSite && (
@@ -346,6 +359,41 @@ export default function SchoolLoginPage() {
             <Lock size={16} aria-hidden="true" />
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
+
+          {import.meta.env.DEV && (
+            <div
+              style={{
+                marginTop: '0.4rem',
+                padding: '0.75rem',
+                borderRadius: 10,
+                border: '1px dashed rgba(37, 99, 235, 0.35)',
+                background: 'rgba(37, 99, 235, 0.05)',
+                display: 'grid',
+                gap: '0.5rem',
+              }}
+            >
+              <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+                Dev Demo Quick Fill (Password: DemoPass@123)
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                {DEV_DEMO_ACCOUNTS.map((acct) => (
+                  <button
+                    key={acct.email}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.76rem', padding: '0.3rem 0.55rem' }}
+                    onClick={() => {
+                      setIdentifier(acct.email);
+                      setPassword('DemoPass@123');
+                      setError('');
+                    }}
+                  >
+                    {acct.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           </form>
         )}
 

@@ -256,12 +256,15 @@ const approveStudentTx = async (client, appRow, schoolId) => {
   }
 
   const classRes = await client.query(
-    `SELECT id, allow_student_login FROM classes WHERE id = $1 AND school_id = $2`,
+    `SELECT id, allow_student_login, is_active FROM classes WHERE id = $1 AND school_id = $2`,
     [p.classId, schoolId]
   );
   const targetClass = classRes.rows[0];
   if (!targetClass) {
     throw new ApiError(400, 'Selected class does not belong to this school');
+  }
+  if (targetClass.is_active === false) {
+    throw new ApiError(400, 'Selected class is inactive');
   }
 
   const yearRes = await client.query(
@@ -274,11 +277,14 @@ const approveStudentTx = async (client, appRow, schoolId) => {
 
   if (p.sectionId) {
     const secRes = await client.query(
-      `SELECT id FROM sections WHERE id = $1 AND school_id = $2 AND class_id = $3`,
+      `SELECT id, is_active FROM sections WHERE id = $1 AND school_id = $2 AND class_id = $3`,
       [p.sectionId, schoolId, p.classId]
     );
     if (!secRes.rows[0]) {
       throw new ApiError(400, 'Selected section does not belong to class in this school');
+    }
+    if (secRes.rows[0].is_active === false) {
+      throw new ApiError(400, 'Selected section is inactive');
     }
   }
 

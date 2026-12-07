@@ -8,6 +8,8 @@
     "start": "node src/server.js",
     "migrate": "node src/config/migrate.js",
     "seed": "node src/scripts/seed.js",
+    "seed:erp": "node src/scripts/seedAdminErp.js",
+    "seed:demo-growth": "node src/scripts/upgradeDemoToGrowth.js",
     "seed:platform": "node src/scripts/seedPlatformOwner.js",
     "lint": "eslint src tests",
     "format": "prettier --write \"src/**/*.js\" \"tests/**/*.js\"",

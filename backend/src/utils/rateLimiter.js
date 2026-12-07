@@ -1,5 +1,40 @@
-import rateLimit, { MemoryStore } from 'express-rate-limit';
+import rateLimit, { MemoryStore, ipKeyGenerator } from 'express-rate-limit';
 import { getRedisClient, isRedisReady } from '../config/redis.js';
+import { verifyAccessToken } from './jwt.js';
+
+export const getVerifiedAuthSubject = (req) => {
+  if (req?.user?.id) {
+    const schoolId = req.schoolId || req.params?.schoolId || null;
+    return { userId: req.user.id, schoolId: schoolId ? String(schoolId) : null };
+  }
+  const header = req?.headers?.authorization;
+  if (!header || typeof header !== 'string' || !header.startsWith('Bearer ')) {
+    return null;
+  }
+  try {
+    const decoded = verifyAccessToken(header.slice(7).trim());
+    if (!decoded?.userId) return null;
+    const match = String(req.originalUrl || req.url || '').match(/\/schools\/(\d+)/);
+    const schoolId = req.params?.schoolId || match?.[1] || req.headers?.['x-school-id'] || null;
+    return { userId: decoded.userId, schoolId: schoolId ? String(schoolId) : null };
+  } catch {
+    return null;
+  }
+};
+
+export const resolveRateLimitKey = (req, keyScope = 'ip') => {
+  const safeIp = ipKeyGenerator(req.ip || '127.0.0.1');
+  if (keyScope === 'tenant-user') {
+    const subject = getVerifiedAuthSubject(req);
+    if (subject?.userId) {
+      return `school:${subject.schoolId || 'global'}:user:${subject.userId}`;
+    }
+    const match = String(req.originalUrl || req.url || '').match(/\/schools\/(\d+)/);
+    const schoolId = req.params?.schoolId || match?.[1] || 'global';
+    return `school:${schoolId}:ip:${safeIp}`;
+  }
+  return `ip:${safeIp}`;
+};
 
 export const createHybridRateLimitStore = ({
   prefix = 'rl',
@@ -70,7 +105,9 @@ export const createRateLimiter = ({
   max = 100,
   prefix = 'rl',
   message = 'Too many requests. Please try again later.',
-}) =>
+  keyScope = 'ip',
+  skip,
+} = {}) =>
   rateLimit({
     windowMs,
     max,
@@ -78,9 +115,20 @@ export const createRateLimiter = ({
     legacyHeaders: false,
     passOnStoreError: true,
     validate: { singleCount: false },
+    keyGenerator: (req) => resolveRateLimitKey(req, keyScope),
+    ...(skip ? { skip } : {}),
     store: createHybridRateLimitStore({ prefix }),
-    message: {
-      success: false,
-      message,
+    handler: (req, res, _next, options) => {
+      const resetMs = req.rateLimit?.resetTime
+        ? new Date(req.rateLimit.resetTime).getTime()
+        : Date.now() + (options?.windowMs || windowMs);
+      const retryAfterSeconds = Math.max(1, Math.ceil((resetMs - Date.now()) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({
+        success: false,
+        code: 'RATE_LIMITED',
+        message: `${message} Please retry in ${retryAfterSeconds}s.`,
+        retryAfterSeconds,
+      });
     },
   });

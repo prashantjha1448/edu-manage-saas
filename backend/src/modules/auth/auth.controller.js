@@ -1,3 +1,4 @@
+import { resolveApproxLocation } from '../../utils/clientDevice.js';
 import {
   acceptAdminInviteSchema,
   adminEmailOtpSchema,
@@ -46,6 +47,7 @@ export const login = async (req, res) => {
     clientType: 'web',
     userAgent: req.headers['user-agent'],
     ipAddress: req.ip,
+    approxLocation: resolveApproxLocation({ headers: req.headers, ipAddress: req.ip }),
   });
 
   if (result.requires2fa) {
@@ -82,6 +84,7 @@ export const mobileVerify2fa = async (req, res) => {
     ...payload,
     userAgent: req.headers['user-agent'],
     ipAddress: req.ip,
+    approxLocation: resolveApproxLocation({ headers: req.headers, ipAddress: req.ip }),
   });
 
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
@@ -154,6 +157,7 @@ export const verifyAdmin2fa = async (req, res) => {
     ...payload,
     userAgent: req.headers['user-agent'],
     ipAddress: req.ip,
+    approxLocation: resolveApproxLocation({ headers: req.headers, ipAddress: req.ip }),
   });
 
   res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getRefreshCookieOptions());
