@@ -381,3 +381,31 @@ export const resolveLocalPublicMediaPath = ({ schoolId, folder, filename }) => {
   }
   return fullPath;
 };
+
+export const verifyCloudinaryConnection = async (env = process.env) => {
+  const cloudName = env.CLOUDINARY_CLOUD_NAME;
+  const apiKey = env.CLOUDINARY_API_KEY;
+  const apiSecret = env.CLOUDINARY_API_SECRET;
+  if (!cloudName || !apiKey || !apiSecret) {
+    console.warn('[Cloudinary] not configured (set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET — using local fallback)');
+    return false;
+  }
+
+  try {
+    const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString('base64');
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/ping`, {
+      method: 'GET',
+      headers: { Authorization: `Basic ${auth}` },
+      signal: globalThis.AbortSignal?.timeout ? globalThis.AbortSignal.timeout(5000) : undefined,
+    });
+    if (!res.ok) {
+      console.warn(`[Cloudinary (${cloudName})] connection failed (HTTP ${res.status})`);
+      return false;
+    }
+    console.log(`[Cloudinary (${cloudName})] connected successfully`);
+    return true;
+  } catch (err) {
+    console.warn(`[Cloudinary (${cloudName})] connection failed: ${err.message}`);
+    return false;
+  }
+};

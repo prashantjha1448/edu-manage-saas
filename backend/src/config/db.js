@@ -118,8 +118,8 @@ export const TestDB = async ({ retries = 3, delayMs = 1500 } = {}) => {
   let lastErr;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     try {
-      const res = await pool.query('SELECT NOW()');
-      console.log('NEON DB connected at ', res.rows[0].now);
+      const res = await pool.query('SELECT NOW() AS now, current_database() AS db_name');
+      console.log(`[Neon PostgreSQL (${res.rows[0].db_name})] connected successfully at ${res.rows[0].now}`);
       return res.rows[0];
     } catch (err) {
       lastErr = err;
