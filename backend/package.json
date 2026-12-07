@@ -11,6 +11,7 @@
     "seed:erp": "node src/scripts/seedAdminErp.js",
     "seed:demo-growth": "node src/scripts/upgradeDemoToGrowth.js",
     "seed:platform": "node src/scripts/seedPlatformOwner.js",
+    "check:prod": "node src/scripts/checkProductionReadiness.js",
     "lint": "eslint src tests",
     "format": "prettier --write \"src/**/*.js\" \"tests/**/*.js\"",
     "test": "node --test tests/**/*.test.js"

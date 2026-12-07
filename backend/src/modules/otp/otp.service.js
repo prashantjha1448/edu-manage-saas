@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../utils/logger.js';
 import { sendOtpEmail } from '../../utils/mailer.js';
+import { sendOtpSms } from '../../utils/sms.js';
 import {
   consumeOtpRecord,
   createOtpRecord,
@@ -65,9 +66,36 @@ export const issueOtp = async (
     }
   }
 
+  let smsDelivery = { sent: false, mode: 'not_applicable' };
+  const phoneTarget =
+    !targetEmail && /^\+?\d{10,15}$/.test(String(identifier || '').replace(/[\s-]/g, ''))
+      ? String(identifier).trim()
+      : null;
+
+  if (phoneTarget) {
+    try {
+      smsDelivery = await (deps.sendOtpSms || sendOtpSms)({
+        to: phoneTarget,
+        otp,
+        purpose,
+        expiresMinutes: Math.round(OTP_TTL_MS / 60000),
+      });
+    } catch (err) {
+      logger.warn('[OTP] SMS delivery failed', {
+        purpose,
+        error: err.message,
+      });
+      if (process.env.NODE_ENV === 'production') {
+        throw new ApiError(502, 'Could not deliver verification OTP SMS');
+      }
+      smsDelivery = { sent: false, mode: 'error', error: err.message };
+    }
+  }
+
   return {
     expiresInSeconds: OTP_TTL_MS / 1000,
     emailDelivery,
+    smsDelivery,
     ...(process.env.NODE_ENV !== 'production' && { devOtp: otp }),
   };
 };

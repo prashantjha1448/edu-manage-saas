@@ -140,13 +140,18 @@ import {
 
 const PLATFORM_REFRESH_COOKIE = 'platformRefreshToken';
 
-const getPlatformCookieOptions = (withMaxAge = false) => ({
-  httpOnly: true,
-  sameSite: 'lax',
-  secure: process.env.NODE_ENV === 'production',
-  path: '/api/v1/platform/auth',
-  ...(withMaxAge && { maxAge: 12 * 60 * 60 * 1000 }),
-});
+const getPlatformCookieOptions = (withMaxAge = false) => {
+  const isProd = process.env.NODE_ENV === 'production';
+  const sameSite = process.env.COOKIE_SAME_SITE || (isProd ? 'none' : 'lax');
+  return {
+    httpOnly: true,
+    sameSite,
+    secure: isProd || sameSite === 'none',
+    path: '/api/v1/platform/auth',
+    ...(process.env.COOKIE_DOMAIN ? { domain: process.env.COOKIE_DOMAIN } : {}),
+    ...(withMaxAge && { maxAge: 12 * 60 * 60 * 1000 }),
+  };
+};
 
 export const platformLogin = async (req, res) => {
   const body = platformLoginSchema.parse(req.body);

@@ -20,6 +20,7 @@ import {
   sendOtpEmail,
 } from '../src/utils/mailer.js';
 import { generateTotpSecret } from '../src/utils/totp.js';
+import { getSmsConfig, sendOtpSms } from '../src/utils/sms.js';
 import { issueOtp } from '../src/modules/otp/otp.service.js';
 import { broadcastSchoolNotification } from '../src/modules/notifications/notifications.service.js';
 import {
@@ -470,5 +471,45 @@ describe('Pluggable Mailer (Nodemailer Pooled SMTP / Resend / Console Fallback) 
         process.env.ALLOW_DEV_PLATFORM_2FA_BYPASS = prevBypass;
       }
     }
+  });
+
+  it('supports SMS OTP console fallback, Twilio/MSG91 provider resolution, and phone-only issueOtp routing', async () => {
+    assert.equal(getSmsConfig({}).provider, 'console');
+    assert.equal(
+      getSmsConfig({ MSG91_AUTH_KEY: 'key', MSG91_TEMPLATE_ID: 'tpl' }).provider,
+      'msg91'
+    );
+    assert.equal(
+      getSmsConfig({ TWILIO_ACCOUNT_SID: 'AC123', TWILIO_AUTH_TOKEN: 'tok', TWILIO_FROM_NUMBER: '+15005550006' }).provider,
+      'twilio'
+    );
+
+    const consoleSms = await sendOtpSms({ to: '+919876543210', otp: '123456', purpose: 'onboarding' }, { env: {} });
+    assert.deepEqual(consoleSms, { sent: false, mode: 'console', to: '+919876543210' });
+
+    let calledUrl = '';
+    const twilioSms = await sendOtpSms(
+      { to: '9876543210', otp: '654321', purpose: 'onboarding' },
+      {
+        env: { TWILIO_ACCOUNT_SID: 'AC123', TWILIO_AUTH_TOKEN: 'tok', TWILIO_FROM_NUMBER: '+15005550006' },
+        fetch: async (url) => {
+          calledUrl = url;
+          return { ok: true, status: 201 };
+        },
+      }
+    );
+    assert.equal(twilioSms.sent, true);
+    assert.equal(twilioSms.mode, 'twilio');
+    assert.match(calledUrl, /AC123\/Messages\.json$/);
+
+    const issuedPhoneOtp = await issueOtp(
+      { identifier: '+919876543210', purpose: 'onboarding' },
+      {
+        createOtpRecord: async () => ({ id: 99 }),
+        sendOtpSms: async ({ to }) => ({ sent: true, mode: 'mock-sms', to }),
+      }
+    );
+    assert.equal(issuedPhoneOtp.smsDelivery.sent, true);
+    assert.equal(issuedPhoneOtp.smsDelivery.mode, 'mock-sms');
   });
 });

@@ -27,12 +27,17 @@ import {
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
 
-const getBaseCookieOptions = () => ({
-  httpOnly: true,
-  sameSite: 'lax',
-  secure: process.env.NODE_ENV === 'production',
-  path: '/api/v1/auth',
-});
+const getBaseCookieOptions = () => {
+  const isProd = process.env.NODE_ENV === 'production';
+  const sameSite = process.env.COOKIE_SAME_SITE || (isProd ? 'none' : 'lax');
+  return {
+    httpOnly: true,
+    sameSite,
+    secure: isProd || sameSite === 'none',
+    path: '/api/v1/auth',
+    ...(process.env.COOKIE_DOMAIN ? { domain: process.env.COOKIE_DOMAIN } : {}),
+  };
+};
 
 const getRefreshCookieOptions = () => ({
   ...getBaseCookieOptions(),
