@@ -108,7 +108,10 @@ test("robots, sitemap, llms.txt, and security headers exist", () => {
   assert.equal(sitemap.includes("<loc>"), true);
   assert.equal(sitemap.includes('hreflang="hi"'), true);
 
-  const llms = fs.readFileSync(path.join(root, "public/llms.txt"), "utf8");
+  const llms = fs.readFileSync(
+    path.join(root, ".next/server/app/llms.txt.body"),
+    "utf8"
+  );
   assert.equal(llms.includes("# SchoolHub"), true);
 
   const nextConfig = fs.readFileSync(path.join(root, "next.config.ts"), "utf8");

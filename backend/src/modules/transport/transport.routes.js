@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import {
   assignStudent,
   createRoute,
@@ -10,7 +11,7 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('transport'));
 
 router.post('/routes', requireSchoolRole('admin'), createRoute);
 router.get('/routes', requireSchoolRole(), getRoutes);

@@ -10,6 +10,8 @@ import {
   addSection,
   addSubject,
   registerSchool,
+  resolveSchoolLanding,
+  updateSchoolBranding,
 } from '../src/modules/schools/schools.service.js';
 
 describe('School & Academics Setup Service', () => {
@@ -103,5 +105,47 @@ describe('School & Academics HTTP Validation & Auth', () => {
       body: JSON.stringify({ name: 'Class 5', allowStudentLogin: true }),
     });
     assert.equal(classRes.status, 401);
+
+    const brandingRes = await fetch(`${baseUrl}/api/v1/schools/1/branding`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ heroHeading: 'Hacked' }),
+    });
+    assert.equal(brandingRes.status, 401);
+
+    const removedDirectoryRes = await fetch(`${baseUrl}/api/v1/schools/public`);
+    assert.equal(removedDirectoryRes.status, 404);
+
+    const emptyResolveRes = await fetch(`${baseUrl}/api/v1/schools/resolve`);
+    assert.equal(emptyResolveRes.status, 400);
+  });
+
+  it('resolves school white-label site and rejects missing school with 404', async () => {
+    const resolved = await resolveSchoolLanding(
+      { slug: 'dps-katihar' },
+      {
+        resolvePublicSchoolSite: async ({ slug }) =>
+          slug === 'dps-katihar'
+            ? { id: 2, code: 'DPS-KAT', slug: 'dps-katihar', name: 'Delhi Public School, Katihar' }
+            : null,
+      }
+    );
+    assert.equal(resolved.code, 'DPS-KAT');
+
+    await assert.rejects(
+      () =>
+        resolveSchoolLanding(
+          { slug: 'missing' },
+          { resolvePublicSchoolSite: async () => null }
+        ),
+      { statusCode: 404 }
+    );
+
+    const updated = await updateSchoolBranding(
+      { schoolId: 2, heroHeading: 'DPS Katihar', actorUserId: 10 },
+      { upsertSchoolBrandingTx: async (args) => args }
+    );
+    assert.equal(updated.schoolId, 2);
+    assert.equal(updated.heroHeading, 'DPS Katihar');
   });
 });

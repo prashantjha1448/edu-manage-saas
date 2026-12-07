@@ -1,6 +1,7 @@
 import { ApiError } from '../../utils/ApiError.js';
 import { normalizePhone } from '../../utils/identifier.js';
 import {
+  getSchoolAuditLogDetail,
   getSchoolDashboardStats,
   listOnboardingApplications,
   listSchoolAuditLogs,
@@ -24,10 +25,15 @@ const defaultDeps = {
   updateSchoolStaffTx,
   setMemberSchoolRoleTx,
   listSchoolAuditLogs,
+  getSchoolAuditLogDetail,
 };
 
-export const fetchDashboardStats = async (schoolId, deps = defaultDeps) =>
-  deps.getSchoolDashboardStats(schoolId);
+export const fetchDashboardStats = async (schoolId, options = {}, deps = defaultDeps) => {
+  if (typeof options === 'object' && options !== null && typeof options.getSchoolDashboardStats === 'function') {
+    return options.getSchoolDashboardStats(schoolId);
+  }
+  return deps.getSchoolDashboardStats(schoolId, options);
+};
 
 export const fetchApplications = async (params, deps = defaultDeps) =>
   deps.listOnboardingApplications(params);
@@ -75,3 +81,6 @@ export const manageMemberRole = async (
 
 export const fetchAuditLogs = async (params, deps = defaultDeps) =>
   deps.listSchoolAuditLogs(params);
+
+export const fetchAuditLogDetail = async (params, deps = defaultDeps) =>
+  deps.getSchoolAuditLogDetail(params);

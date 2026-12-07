@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   checkLoginEligibility,
@@ -17,7 +18,7 @@ const otpRateLimiter = createRateLimiter({
   message: 'Too many OTP requests. Please try again later.',
 });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense);
 
 router.get(
   '/:studentId/login-eligibility',

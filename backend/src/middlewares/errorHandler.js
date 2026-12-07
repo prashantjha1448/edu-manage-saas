@@ -1,11 +1,12 @@
 import { ApiError } from '../utils/ApiError.js';
 import { sanitizeLogMessage } from '../utils/logger.js';
+import { recordErrorEvent } from '../modules/platform/platform.repository.js';
 
 export const notFound = (req, res, next) => {
   next(new ApiError(404, `Route not found: ${req.originalUrl}`));
 };
 
-export const errorHandler = (err, _req, res, _next) => {
+export const errorHandler = (err, req, res, _next) => {
   let statusCode = err.statusCode || 500;
   let message = err.message || 'Internal server error';
   const errors = err.errors || [];
@@ -38,6 +39,15 @@ export const errorHandler = (err, _req, res, _next) => {
   } else if (err.code === '23503') {
     statusCode = 400;
     message = 'Invalid reference: related record not found';
+  } else if (
+    err.code === 'ENOTFOUND' ||
+    err.code === 'EAI_AGAIN' ||
+    err.code === 'ETIMEDOUT' ||
+    err.code === 'ECONNRESET' ||
+    err.code === 'ECONNREFUSED'
+  ) {
+    statusCode = 503;
+    message = 'Database connection temporarily unavailable. Please check internet/DNS and retry.';
   } else if (err.code === '23502' || err.code === '22P02' || err.code === '23514') {
     statusCode = 400;
     message =
@@ -47,7 +57,24 @@ export const errorHandler = (err, _req, res, _next) => {
   }
 
   if (statusCode >= 500) {
-    console.error('[ERROR]', sanitizeLogMessage(err?.message || 'Unexpected error'));
+    const safeMsg = sanitizeLogMessage(err?.message || 'Unexpected error');
+    const rawSchoolId = req?.schoolId ?? req?.params?.schoolId;
+    const numericSchoolId = Number(rawSchoolId);
+    const resolvedSchoolId =
+      Number.isInteger(numericSchoolId) && numericSchoolId > 0 ? numericSchoolId : null;
+    console.error('[ERROR]', safeMsg);
+    if (process.env.NODE_ENV !== 'test') {
+      Promise.resolve(
+        recordErrorEvent({
+          schoolId: resolvedSchoolId,
+          route: req?.originalUrl || req?.url || 'unknown',
+          method: req?.method || 'GET',
+          statusCode,
+          message: safeMsg.slice(0, 500),
+          requestId: req?.requestId || null,
+        })
+      ).catch(() => {});
+    }
     if (process.env.NODE_ENV === 'production') {
       message = 'Internal server error';
     }

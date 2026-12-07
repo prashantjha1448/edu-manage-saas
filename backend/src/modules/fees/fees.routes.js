@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import {
   assignFeeToStudents,
   createRazorpayOrder,
@@ -13,7 +14,7 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('fees'));
 
 // Fee Structures & Assignments
 router.post('/structures', requireSchoolRole('admin'), createStructure);

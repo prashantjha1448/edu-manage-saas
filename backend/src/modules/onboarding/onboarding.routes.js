@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   approve,
@@ -25,8 +26,8 @@ router.post('/:applicationId/verify-otp', intakeLimiter, verifyOtp);
 router.post('/:applicationId/resubmit', intakeLimiter, resubmit);
 
 // Admin-only verification, approval & rejection
-router.post('/:applicationId/verify-docs', authenticate, requireSchoolRole('admin'), verifyDocs);
-router.post('/:applicationId/approve', authenticate, requireSchoolRole('admin'), approve);
-router.post('/:applicationId/reject', authenticate, requireSchoolRole('admin'), reject);
+router.post('/:applicationId/verify-docs', authenticate, requireSchoolRole('admin'), requireActiveLicense, verifyDocs);
+router.post('/:applicationId/approve', authenticate, requireSchoolRole('admin'), requireActiveLicense, approve);
+router.post('/:applicationId/reject', authenticate, requireSchoolRole('admin'), requireActiveLicense, reject);
 
 export default router;

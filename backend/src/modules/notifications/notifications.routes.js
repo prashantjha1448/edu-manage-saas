@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense, requireFeature } from '../../middlewares/license.middleware.js';
 import {
   broadcast,
   createSocialPost,
   getNotifications,
+  getSchoolAnnouncements,
   getSocialFeed,
   likeSocialPost,
   markRead,
@@ -11,7 +13,10 @@ import {
 
 const router = Router({ mergeParams: true });
 
-router.use(authenticate);
+router.use(authenticate, requireSchoolRole(), requireActiveLicense, requireFeature('notifications'));
+
+// Postgres-backed school & platform announcements (always available even without MongoDB)
+router.get('/announcements', requireSchoolRole(), getSchoolAnnouncements);
 
 // Personal notifications
 router.get('/', requireSchoolRole(), getNotifications);

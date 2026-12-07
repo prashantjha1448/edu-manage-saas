@@ -28,8 +28,10 @@ import {
 } from '../src/modules/auth/auth.repository.js';
 import {
   getCurrentUser,
+  initiateMobileLoginWith2fa,
   loginWithPassword,
   refreshSession,
+  verifyMobileLogin2fa,
 } from '../src/modules/auth/auth.service.js';
 import { verifyAccessToken, verifyRefreshToken } from '../src/utils/jwt.js';
 
@@ -265,6 +267,68 @@ describe('A3 Mobile Login & clientType JWT Claim Security', () => {
       webMe.roles.map((r) => r.role),
       ['admin', 'teacher']
     );
+  });
+
+  it('requires OTP 2FA challenge/verify on mobile login while still blocking admin-only accounts before OTP', async () => {
+    const baseDeps = makeDeps(testUsers);
+    let issuedOtp = null;
+    let consumed = false;
+    const mfaDeps = {
+      ...baseDeps,
+      issueOtp: async ({ identifier, purpose }) => {
+        issuedOtp = { id: 501, identifier, purpose, code: '654321' };
+        return { expiresInSeconds: 600, devOtp: '654321' };
+      },
+      verifyOtpBeforeConsume: async ({ identifier, purpose, otp }) => {
+        if (!issuedOtp || consumed || identifier !== issuedOtp.identifier || purpose !== issuedOtp.purpose || otp !== issuedOtp.code) {
+          const err = new Error('Invalid OTP');
+          err.statusCode = 400;
+          throw err;
+        }
+        return issuedOtp.id;
+      },
+      consumeVerifiedOtp: async () => {
+        consumed = true;
+      },
+    };
+
+    // Admin-only blocked BEFORE OTP issuance
+    await assert.rejects(
+      () =>
+        initiateMobileLoginWith2fa(
+          { identifier: 'admin@school.in', password: 'SecretPass@123' },
+          mfaDeps
+        ),
+      { statusCode: 403, message: 'Admin access web par hai' }
+    );
+    assert.equal(issuedOtp, null);
+
+    // Dual-role gets MFA challenge without tokens
+    const challenge = await initiateMobileLoginWith2fa(
+      { identifier: 'dual@school.in', password: 'SecretPass@123' },
+      mfaDeps
+    );
+    assert.equal(challenge.requires2fa, true);
+    assert.ok(challenge.mfaToken);
+    assert.equal(challenge.accessToken, undefined);
+
+    // Wrong OTP fails
+    await assert.rejects(
+      () => verifyMobileLogin2fa({ mfaToken: challenge.mfaToken, otp: '111111' }, mfaDeps),
+      { statusCode: 400 }
+    );
+
+    // Correct OTP issues mobile session with admin stripped
+    const verified = await verifyMobileLogin2fa(
+      { mfaToken: challenge.mfaToken, otp: '654321' },
+      mfaDeps
+    );
+    assert.equal(verified.clientType, 'mobile');
+    assert.deepEqual(
+      verified.roles.map((r) => r.role),
+      ['teacher']
+    );
+    assert.equal(verifyAccessToken(verified.accessToken).clientType, 'mobile');
   });
 });
 

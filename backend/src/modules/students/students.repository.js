@@ -67,21 +67,27 @@ export const promoteStudentEnrollmentTx = async ({
     }
 
     const classRes = await client.query(
-      `SELECT id, name, allow_student_login FROM classes WHERE id = $1 AND school_id = $2`,
+      `SELECT id, name, allow_student_login, is_active FROM classes WHERE id = $1 AND school_id = $2`,
       [targetClassId, schoolId]
     );
     const targetClass = classRes.rows[0];
     if (!targetClass) {
       throw new ApiError(400, 'Target class does not belong to this school');
     }
+    if (targetClass.is_active === false) {
+      throw new ApiError(400, 'Target class is inactive and cannot accept promotions');
+    }
 
     if (targetSectionId !== null) {
       const sectionRes = await client.query(
-        `SELECT id FROM sections WHERE id = $1 AND school_id = $2 AND class_id = $3`,
+        `SELECT id, is_active FROM sections WHERE id = $1 AND school_id = $2 AND class_id = $3`,
         [targetSectionId, schoolId, targetClassId]
       );
       if (!sectionRes.rows[0]) {
         throw new ApiError(400, 'Target section does not belong to target class in this school');
+      }
+      if (sectionRes.rows[0].is_active === false) {
+        throw new ApiError(400, 'Target section is inactive and cannot accept promotions');
       }
     }
 

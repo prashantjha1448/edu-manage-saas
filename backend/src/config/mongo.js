@@ -7,11 +7,16 @@ export const connectMongo = async () => {
     return false;
   }
 
-  await mongoose.connect(uri, {
-    serverSelectionTimeoutMS: 5000,
-  });
-  console.log('MongoDB connected');
-  return true;
+  try {
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 5000,
+    });
+    console.log('MongoDB connected');
+    return true;
+  } catch (err) {
+    console.warn('[MongoDB] failed to connect at startup (mongo features degraded):', err.message);
+    return false;
+  }
 };
 
 export const disconnectMongo = async () => {

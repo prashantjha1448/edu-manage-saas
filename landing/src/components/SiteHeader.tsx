@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { Menu, X } from "lucide-react";
-import { siteConfig } from "@/config/site";
+import { DATA_CONTENT } from "@/config/Data_content";
 
 export function SiteHeader() {
   const [hidden, setHidden] = useState(false);
@@ -59,11 +60,20 @@ export function SiteHeader() {
     <header className={`site-header${hidden ? " hide" : ""}`}>
       <nav className="nav-in" aria-label="Primary">
         <Link className="brand" href="/">
-          {siteConfig.brandName}
+          {DATA_CONTENT.brandLogo && (
+            <Image
+              className="brand-logo"
+              src={DATA_CONTENT.brandLogo.src}
+              alt={DATA_CONTENT.brandLogo.alt}
+              width={DATA_CONTENT.brandLogo.width}
+              height={DATA_CONTENT.brandLogo.height}
+            />
+          )}
+          <span>{DATA_CONTENT.brandName}</span>
         </Link>
 
         <ul className="nav-links">
-          {siteConfig.navLinks.map((item) => (
+          {DATA_CONTENT.navLinks.map((item) => (
             <li key={item.href}>
               <Link className="nav-link" href={item.href}>
                 {item.label}
@@ -96,7 +106,7 @@ export function SiteHeader() {
             aria-label="Mobile navigation"
           >
             <ul className="mobile-menu-list">
-              {siteConfig.navLinks.map((item) => (
+              {DATA_CONTENT.navLinks.map((item) => (
                 <li key={item.href}>
                   <Link href={item.href} onClick={closePopover}>
                     {item.label}
@@ -106,8 +116,8 @@ export function SiteHeader() {
             </ul>
           </div>
 
-          <Link className="btn s" href={siteConfig.primaryCta.href}>
-            {siteConfig.primaryCta.label}
+          <Link className="btn s" href={DATA_CONTENT.primaryCta.href}>
+            {DATA_CONTENT.primaryCta.label}
           </Link>
         </div>
       </nav>

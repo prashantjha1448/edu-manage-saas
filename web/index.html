@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('chh_color_scheme');
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').setAttribute('content', savedTheme);
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#0071e3" />
+    <title>SchoolHub — School Portal</title>
+    <meta
+      name="description"
+      content="SchoolHub isolated school portal for students, parents, teachers, guards, drivers, and school administrators."
+    />
+    <meta name="robots" content="noindex, nofollow" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

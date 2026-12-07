@@ -31,6 +31,18 @@ describe('Phase 6: Environment, Rate Limiter & Error Hardening', () => {
         CLIENT_URL: 'https://sms.example.com',
       })
     );
+    assert.throws(
+      () =>
+        validateEnv({
+          NODE_ENV: 'production',
+          NEON_DATABASE_URL: 'postgres://localhost/test',
+          JWT_ACCESS_SECRET: 'access',
+          JWT_REFRESH_SECRET: 'refresh',
+          CLIENT_URL: 'https://sms.example.com',
+          ALLOW_DEV_PLATFORM_2FA_BYPASS: 'true',
+        }),
+      /ALLOW_DEV_PLATFORM_2FA_BYPASS cannot be enabled in production/
+    );
   });
 
   it('configures trust proxy for reverse proxy / AWS ALB deployments', () => {
@@ -58,6 +70,13 @@ describe('Phase 6: Environment, Rate Limiter & Error Hardening', () => {
     assert.equal(statusCode, 400);
     assert.equal(body.success, false);
     assert.match(body.message, /Invalid _id identifier/);
+
+    const dnsErr = new Error('getaddrinfo ENOTFOUND ep-example.neon.tech');
+    dnsErr.code = 'ENOTFOUND';
+    errorHandler(dnsErr, {}, res, () => {});
+    assert.equal(statusCode, 503);
+    assert.equal(body.success, false);
+    assert.doesNotMatch(body.message, /ep-example\.neon\.tech/);
   });
 
   it('hybrid rate limit store uses Redis when ready and falls back to memory when disconnected', async () => {

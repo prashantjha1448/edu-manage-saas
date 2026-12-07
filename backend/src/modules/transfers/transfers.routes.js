@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate, requireSchoolRole } from '../../middlewares/auth.middleware.js';
+import { requireActiveLicense } from '../../middlewares/license.middleware.js';
 import { createRateLimiter } from '../../utils/rateLimiter.js';
 import {
   consent,
@@ -19,9 +20,9 @@ const transferOtpLimiter = createRateLimiter({
 
 router.use(authenticate);
 
-router.post('/initiate', transferOtpLimiter, requireSchoolRole('admin'), initiate);
+router.post('/initiate', transferOtpLimiter, requireSchoolRole('admin'), requireActiveLicense, initiate);
 router.post('/:transferId/consent', transferOtpLimiter, consent);
-router.get('/:transferId', requireSchoolRole('admin'), getOne);
-router.post('/:transferId/import', requireSchoolRole('admin'), importToApplication);
+router.get('/:transferId', requireSchoolRole('admin'), requireActiveLicense, getOne);
+router.post('/:transferId/import', requireSchoolRole('admin'), requireActiveLicense, importToApplication);
 
 export default router;

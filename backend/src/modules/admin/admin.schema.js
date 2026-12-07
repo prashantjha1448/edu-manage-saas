@@ -39,6 +39,8 @@ export const studentsQuerySchema = z.object({
   ...paginationQuery,
   status: z.enum(['active', 'transferred', 'graduated', 'dropped']).optional(),
   search: z.string().trim().max(100).optional(),
+  classId: z.coerce.number().int().positive().optional(),
+  sectionId: z.coerce.number().int().positive().optional(),
 });
 
 export const updateStudentSchema = z
@@ -92,4 +94,21 @@ export const manageRoleSchema = z.object({
 export const auditLogsQuerySchema = z.object({
   ...paginationQuery,
   action: z.string().trim().max(60).optional(),
+  severity: z.enum(['info', 'warning', 'critical']).optional(),
+  entityType: z.string().trim().max(50).optional(),
+  actorUserId: z.coerce.number().int().positive().optional(),
+  search: z.string().trim().max(120).optional(),
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export const auditLogParamSchema = z.object({
+  schoolId: z.coerce.number().int().positive(),
+  logId: z.coerce.number().int().positive(),
+});
+
+export const dashboardQuerySchema = z.object({
+  academicYearId: z.coerce.number().int().positive().optional(),
+  classId: z.coerce.number().int().positive().optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
