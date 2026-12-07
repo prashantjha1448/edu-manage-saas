@@ -9,7 +9,7 @@ export const connectMongo = async () => {
 
   try {
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 10000,
     });
     console.log(`[MongoDB (${mongoose.connection.name})] connected successfully`);
     return true;
