@@ -27,6 +27,9 @@ router.post(
     const rawFolder = String(req.body?.folder || 'students').trim();
     const folder = ALLOWED_MEDIA_FOLDERS.includes(rawFolder) ? rawFolder : 'students';
     if (!isCloudinaryConfigured()) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new ApiError(500, 'Cloudinary storage is required in production');
+      }
       return res.json({
         success: true,
         data: {
@@ -51,6 +54,9 @@ router.post(
     limit: '6mb',
   }),
   async (req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError(403, 'Local disk media uploads are disabled in production; use Cloudinary signed uploads');
+    }
     const folder = String(req.headers['x-upload-folder'] || req.query.folder || 'students').trim();
     if (!ALLOWED_MEDIA_FOLDERS.includes(folder)) {
       throw new ApiError(400, `Invalid upload folder "${folder}"`);

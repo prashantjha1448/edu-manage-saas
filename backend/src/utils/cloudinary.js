@@ -48,6 +48,12 @@ const PROHIBITED_PERSONAL_ID_RE = /(aadhaar|aadhar|uidai|voter[\s_-]?id|\bpasspo
 export const isCloudinaryConfigured = (env = process.env) =>
   Boolean(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET);
 
+export const assertCloudinaryRequiredInProduction = (env = process.env) => {
+  if (env.NODE_ENV === 'production' && !isCloudinaryConfigured(env)) {
+    throw new ApiError(500, 'Cloudinary storage is required in production');
+  }
+};
+
 export const assertAllowedPrivateDocument = ({
   scopeType = 'school',
   documentType,
@@ -122,6 +128,7 @@ export const createPrivateDocumentUploadSignature = ({
   }
 
   if (!isCloudinaryConfigured()) {
+    assertCloudinaryRequiredInProduction();
     return {
       mode: 'local_private',
       scopeType,
@@ -176,6 +183,9 @@ export const saveLocalPrivateDocumentBuffer = async ({
   mimeType,
   buffer,
 }) => {
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError(403, 'Local disk storage is disabled in production; uploads must use Cloudinary');
+  }
   assertAllowedPrivateDocument({ scopeType, documentType, originalFilename });
 
   if (!['application', 'school', 'admission_application'].includes(scopeType)) {
@@ -330,6 +340,9 @@ export const saveLocalPublicMediaBuffer = async ({
   mimeType,
   buffer,
 }) => {
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError(403, 'Local disk storage is disabled in production; uploads must use Cloudinary');
+  }
   if (!ALLOWED_MEDIA_FOLDERS.includes(folder)) {
     throw new ApiError(400, 'Unsupported upload folder');
   }

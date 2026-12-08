@@ -814,6 +814,9 @@ router.post(
   requireAnyPermission('admissions.create', 'admissions.edit', 'admissions.manage'),
   express.raw({ type: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'], limit: '6mb' }),
   async (req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError(403, 'Local disk document uploads are disabled in production; use Cloudinary signed uploads');
+    }
     const appId = Number(req.params.appId);
     await assertInSchool('onboarding_applications', appId, req.schoolId, 'Application');
     const documentCode = String(req.headers['x-document-code'] || req.query.documentCode || '').trim();

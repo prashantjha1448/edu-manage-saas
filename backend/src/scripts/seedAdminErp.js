@@ -2,6 +2,10 @@ import 'dotenv/config';
 import { pool } from '../config/db.js';
 
 const seedAdminErp = async () => {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to run demo ERP seed script in production');
+  }
+
   const { rows: schools } = await pool.query(
     `SELECT id, code FROM schools WHERE code = 'CHH-DEMO' LIMIT 1`
   );

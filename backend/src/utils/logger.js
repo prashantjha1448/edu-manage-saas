@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 
 const SENSITIVE_KEY_PATTERN =
-  /^(password|password_hash|currentPassword|newPassword|token|accessToken|refreshToken|secret|jwt|authorization|cookie|set-cookie|razorpay_signature|webhook_secret|neon_database_url|mongodb_uri|redis_url|cloudinary_api_secret|api_secret|smtp_pass|resend_api_key)$/i;
+  /^(password|password_hash|currentPassword|newPassword|token|accessToken|refreshToken|secret|jwt|authorization|cookie|set-cookie|razorpay_signature|webhook_secret|database_url|neon_database_url|mongodb_uri|redis_url|cloudinary_api_secret|api_secret|smtp_pass|resend_api_key)$/i;
 
 const SECRET_STRING_PATTERNS = [
   /Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi,

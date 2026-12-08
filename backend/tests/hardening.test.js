@@ -7,38 +7,60 @@ process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test-refresh
 import app from '../src/app.js';
 import { validateEnv } from '../src/config/env.js';
 import { errorHandler } from '../src/middlewares/errorHandler.js';
+import { sanitizeInputs, sanitizeValueInPlace } from '../src/middlewares/sanitize.middleware.js';
+import { saveLocalPublicMediaBuffer } from '../src/utils/cloudinary.js';
 import { createHybridRateLimitStore } from '../src/utils/rateLimiter.js';
 
+const FULL_PROD_ENV = {
+  NODE_ENV: 'production',
+  DATABASE_URL: 'postgres://localhost/test',
+  MONGODB_URI: 'mongodb+srv://user:pass@cluster.mongodb.net/school_management',
+  REDIS_URL: 'rediss://default:pass@redis.example.com:6379',
+  JWT_ACCESS_SECRET: 'access-secret-distinct',
+  JWT_REFRESH_SECRET: 'refresh-secret-distinct',
+  PLATFORM_JWT_SECRET: 'platform-access-distinct',
+  PLATFORM_JWT_REFRESH_SECRET: 'platform-refresh-distinct',
+  CLIENT_URL: 'https://sms.example.com',
+  CLOUDINARY_CLOUD_NAME: 'schoolhub',
+  CLOUDINARY_API_KEY: '123456',
+  CLOUDINARY_API_SECRET: 'cloud-secret',
+  RESEND_API_KEY: 're_test_123',
+  EMAIL_FROM: 'noreply@schoolhub.example',
+};
+
 describe('Phase 6: Environment, Rate Limiter & Error Hardening', () => {
-  it('validateEnv throws when required variables are missing and requires CLIENT_URL in production', () => {
+  it('validateEnv throws when required variables are missing and validates full production env', () => {
     assert.throws(() => validateEnv({}), /NEON_DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET/);
     assert.throws(
       () =>
         validateEnv({
-          NODE_ENV: 'production',
-          NEON_DATABASE_URL: 'postgres://localhost/test',
-          JWT_ACCESS_SECRET: 'access',
-          JWT_REFRESH_SECRET: 'refresh',
+          ...FULL_PROD_ENV,
+          CLIENT_URL: '',
         }),
       /CLIENT_URL/
-    );
-    assert.doesNotThrow(() =>
-      validateEnv({
-        NODE_ENV: 'production',
-        NEON_DATABASE_URL: 'postgres://localhost/test',
-        JWT_ACCESS_SECRET: 'access',
-        JWT_REFRESH_SECRET: 'refresh',
-        CLIENT_URL: 'https://sms.example.com',
-      })
     );
     assert.throws(
       () =>
         validateEnv({
-          NODE_ENV: 'production',
-          NEON_DATABASE_URL: 'postgres://localhost/test',
-          JWT_ACCESS_SECRET: 'access',
-          JWT_REFRESH_SECRET: 'refresh',
-          CLIENT_URL: 'https://sms.example.com',
+          ...FULL_PROD_ENV,
+          MONGODB_URI: '',
+          REDIS_URL: '',
+        }),
+      /MONGODB_URI, REDIS_URL/
+    );
+    assert.throws(
+      () =>
+        validateEnv({
+          ...FULL_PROD_ENV,
+          RESEND_API_KEY: '',
+        }),
+      /RESEND_API_KEY/
+    );
+    assert.doesNotThrow(() => validateEnv(FULL_PROD_ENV));
+    assert.throws(
+      () =>
+        validateEnv({
+          ...FULL_PROD_ENV,
           ALLOW_DEV_PLATFORM_2FA_BYPASS: 'true',
         }),
       /ALLOW_DEV_PLATFORM_2FA_BYPASS cannot be enabled in production/
@@ -163,5 +185,67 @@ describe('Phase 6 HTTP Hardening Headers & Probe Exemption', () => {
       body: JSON.stringify({ event: 'payment.captured' }),
     });
     assert.equal(webhookRes.status, 401);
+
+    const rootHealthRes = await fetch(`${baseUrl}/health`);
+    assert.ok([200, 503].includes(rootHealthRes.status));
+    const rootHealthBody = await rootHealthRes.json();
+    assert.ok(rootHealthBody.services);
+    assert.ok(['up', 'down'].includes(rootHealthBody.services.postgres));
+    assert.ok(['up', 'down', 'not_configured'].includes(rootHealthBody.services.mongodb));
+    assert.ok(['up', 'down', 'not_configured'].includes(rootHealthBody.services.redis));
+  });
+
+  it('sanitizes $, dotted, and prototype pollution keys without mutating Express 5 req.query getter', async () => {
+    const dirty = {
+      email: 'user@school.in',
+      $gt: '',
+      'nested.dotted': 'bad',
+      nested: { $ne: null, ok: 'keep', 'a.b': 1 },
+      arr: [{ $where: '1==1', valid: true }],
+    };
+    Object.defineProperty(dirty, '__proto__', {
+      value: { polluted: true },
+      enumerable: true,
+      configurable: true,
+    });
+    sanitizeValueInPlace(dirty);
+    assert.equal(dirty.email, 'user@school.in');
+    assert.equal('$gt' in dirty, false);
+    assert.equal('nested.dotted' in dirty, false);
+    assert.equal(Object.hasOwn(dirty, '__proto__'), false);
+    assert.deepEqual(dirty.nested, { ok: 'keep' });
+    assert.deepEqual(dirty.arr, [{ valid: true }]);
+
+    // Verify middleware works with Express 5 read-only query getter
+    const fakeReq = { body: { $or: [1], safe: 'yes' }, params: { id: '12' } };
+    Object.defineProperty(fakeReq, 'query', {
+      get() {
+        return this._q || (this._q = { search: 'ram', $regex: '.*' });
+      },
+    });
+    let nextCalled = false;
+    sanitizeInputs(fakeReq, {}, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, true);
+    assert.deepEqual(fakeReq.body, { safe: 'yes' });
+    assert.deepEqual(fakeReq.query, { search: 'ram' });
+
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await assert.rejects(
+        () =>
+          saveLocalPublicMediaBuffer({
+            schoolId: 1,
+            folder: 'students',
+            mimeType: 'image/png',
+            buffer: Buffer.from('png'),
+          }),
+        /Local disk storage is disabled in production/
+      );
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
   });
 });

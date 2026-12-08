@@ -3,7 +3,10 @@ import cors from 'cors'
 import helmet from 'helmet'
 import cookieParser from 'cookie-parser'
 import { pool } from './config/db.js'
+import { pingMongo } from './config/mongo.js'
+import { pingRedis } from './config/redis.js'
 import { ApiError } from './utils/ApiError.js'
+import { sanitizeInputs } from './middlewares/sanitize.middleware.js'
 import { requestLogger } from './utils/logger.js'
 import { createRateLimiter, getVerifiedAuthSubject } from './utils/rateLimiter.js'
 import { openApiSpec, renderDocsHtml } from './docs/openapi.js'
@@ -104,9 +107,48 @@ app.use(express.json({
     },
 }))
 app.use(cookieParser())
+app.use(sanitizeInputs)
 app.use(requestLogger)
 
+const getDependenciesHealth = async () => {
+    const [pgRes, mongoOk, redisOk] = await Promise.all([
+        pool
+            .query('SELECT 1')
+            .then(() => 'up')
+            .catch(() => 'down'),
+        process.env.MONGODB_URI
+            ? pingMongo().then((ok) => (ok ? 'up' : 'down')).catch(() => 'down')
+            : Promise.resolve('not_configured'),
+        process.env.REDIS_URL
+            ? pingRedis().then((ok) => (ok ? 'up' : 'down')).catch(() => 'down')
+            : Promise.resolve('not_configured'),
+    ]);
+    return {
+        postgres: pgRes,
+        mongodb: mongoOk,
+        redis: redisOk,
+    };
+};
+
 // API docs & health probes bypass strict /api/v1 brute-force throttling
+app.get('/health', async (_req, res) => {
+    const services = await getDependenciesHealth();
+    const isProd = process.env.NODE_ENV === 'production';
+    const healthy =
+        services.postgres === 'up' &&
+        services.mongodb !== 'down' &&
+        services.redis !== 'down' &&
+        (!isProd || (services.mongodb === 'up' && services.redis === 'up'));
+
+    return res.status(healthy ? 200 : 503).json({
+        success: healthy,
+        status: healthy ? 'ok' : 'degraded',
+        uptimeSeconds: Math.floor(process.uptime()),
+        timestamp: new Date().toISOString(),
+        services,
+    });
+})
+
 app.get('/api/v1/docs.json', (_req, res) => {
     res.status(200).json(openApiSpec);
 })
@@ -123,12 +165,14 @@ app.get('/api/v1/health',(req , res)=>{
 })
 
 app.get('/api/v1/health/ready', async (_req, res) => {
-    try {
-        await pool.query('SELECT 1');
-        return res.status(200).json({ success: true, status: 'ready', db: 'up' });
-    } catch {
-        return res.status(503).json({ success: false, status: 'degraded', db: 'down' });
-    }
+    const services = await getDependenciesHealth();
+    const ready = services.postgres === 'up';
+    return res.status(ready ? 200 : 503).json({
+        success: ready,
+        status: ready ? 'ready' : 'degraded',
+        db: services.postgres,
+        services,
+    });
 })
 
 app.use('/api/v1/webhooks', razorpayWebhookRouter);

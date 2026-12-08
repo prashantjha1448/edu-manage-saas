@@ -151,11 +151,18 @@ describe('Phase 6 Security Hardening, IDOR Isolation, RBAC & Migration Guards', 
       validateEnv({
         NODE_ENV: 'production',
         NEON_DATABASE_URL: 'postgres://db',
+        MONGODB_URI: 'mongodb+srv://user:pass@cluster.mongodb.net/school_management',
+        REDIS_URL: 'rediss://default:pass@redis.example.com:6379',
         CLIENT_URL: 'https://app.schoolhub.in',
         JWT_ACCESS_SECRET: 'school-access',
         JWT_REFRESH_SECRET: 'school-refresh',
         PLATFORM_JWT_SECRET: 'platform-access',
         PLATFORM_JWT_REFRESH_SECRET: 'platform-refresh',
+        CLOUDINARY_CLOUD_NAME: 'schoolhub',
+        CLOUDINARY_API_KEY: '123456',
+        CLOUDINARY_API_SECRET: 'cloud-secret',
+        RESEND_API_KEY: 're_test_123',
+        EMAIL_FROM: 'noreply@schoolhub.example',
       })
     );
 

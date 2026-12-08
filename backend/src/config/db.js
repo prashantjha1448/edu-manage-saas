@@ -2,6 +2,8 @@ import dns from 'dns';
 import dnsPromises from 'dns/promises';
 import net from 'net';
 import pg from 'pg';
+import { getPostgresConnectionString } from './env.js';
+import { sanitizeLogMessage } from '../utils/logger.js';
 
 // Avoid intermittent IPv6 DNS lookup stalls on macOS / mobile hotspots reaching Neon Postgres
 dns.setDefaultResultOrder('ipv4first');
@@ -100,21 +102,38 @@ const createResilientSocket = () => {
   return socket;
 };
 
+const postgresConnectionString = getPostgresConnectionString();
+const isLocalNonSslUrl =
+  Boolean(postgresConnectionString) &&
+  /^postgres(?:ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(postgresConnectionString) &&
+  !/sslmode=(require|verify-ca|verify-full)/i.test(postgresConnectionString);
+
 export const pool = new pg.Pool({
-  connectionString: process.env.NEON_DATABASE_URL,
+  connectionString: postgresConnectionString || undefined,
+  ssl: isLocalNonSslUrl ? false : { rejectUnauthorized: false },
   stream: createResilientSocket,
   max: 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 15000,
 });
 
 pool.on('error', (err) => {
-  console.error('Unexpected idle DB client error:', err.message);
+  console.error('[PostgreSQL] idle client error:', sanitizeLogMessage(err?.message || 'Unknown error'));
 });
 
-const TRANSIENT_CONNECT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET']);
+const TRANSIENT_CONNECT_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  '57P01',
+  '57P02',
+  '57P03',
+]);
+const TRANSIENT_CONNECT_RE = /Connection terminated|timeout expired|terminating connection/i;
 
-export const TestDB = async ({ retries = 3, delayMs = 1500 } = {}) => {
+export const TestDB = async ({ retries = 3, delayMs = 2000 } = {}) => {
   let lastErr;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     try {
@@ -123,13 +142,15 @@ export const TestDB = async ({ retries = 3, delayMs = 1500 } = {}) => {
       return res.rows[0];
     } catch (err) {
       lastErr = err;
-      if (!TRANSIENT_CONNECT_CODES.has(err?.code) || attempt >= retries) {
+      const isTransient =
+        TRANSIENT_CONNECT_CODES.has(err?.code) || TRANSIENT_CONNECT_RE.test(err?.message || '');
+      if (!isTransient || attempt >= retries) {
         throw err;
       }
       console.warn(
-        `Neon DB startup check retry ${attempt}/${retries} (${err.code || err.message})...`
+        `[PostgreSQL] cold-start retry ${attempt}/${retries} (${err.code || sanitizeLogMessage(err.message)})...`
       );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
     }
   }
   throw lastErr;
